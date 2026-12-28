@@ -1,0 +1,33 @@
+{
+  "description": "Shows that failed tool calls come back to the model as error results instead of crashing the run.",
+  "steps": [
+    {
+      "text": "Trying something the calculator must refuse.",
+      "tool_calls": [
+        {"name": "calculator", "arguments": {"expression": "__import__('os').getcwd()"}}
+      ]
+    },
+    {
+      "text": "That was rejected. Trying a tool that does not exist, and a search outside the sandbox.",
+      "tool_calls": [
+        {"name": "web_search", "arguments": {"query": "weather"}},
+        {"name": "search_files", "arguments": {"query": "secret", "pattern": "../*"}}
+      ]
+    },
+    {
+      "text": "Wrong argument type this time.",
+      "tool_calls": [
+        {"name": "calculator", "arguments": {"expression": 42}}
+      ]
+    },
+    {
+      "text": "All four bad calls were reported as errors and the run kept going. A valid call still works.",
+      "tool_calls": [
+        {"name": "calculator", "arguments": {"expression": "sqrt(2) * 10"}}
+      ]
+    },
+    {
+      "text": "Done: the last result was {{last_result}}."
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "description": "Find an order in the sandbox, compute its total, and save the answer as a note.",
+  "steps": [
+    {
+      "text": "I'll look for the widget order in the sandbox files.",
+      "tool_calls": [
+        {"name": "search_files", "arguments": {"query": "widget", "pattern": "*.txt"}}
+      ]
+    },
+    {
+      "text": "The order is 12 widgets at 19.99 each. Computing the total.",
+      "tool_calls": [
+        {"name": "calculator", "arguments": {"expression": "round(12 * 19.99, 2)"}}
+      ]
+    },
+    {
+      "text": "Saving the result so it can be found later.",
+      "tool_calls": [
+        {"name": "add_note", "arguments": {"text": "Widget order 1041 total: {{last_result}}"}}
+      ]
+    },
+    {
+      "text": "Order 1041 is 12 widgets at 19.99 each, which comes to {{result:2}}. I saved that as a note."
+    }
+  ]
+}
