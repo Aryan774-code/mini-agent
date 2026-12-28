@@ -42,17 +42,19 @@ for a production agent runtime.
 | `approval.py` | `Decision`, and the fail-closed rule for tools that need approval |
 | `agent.py` | The loop, `max_steps`, error handling, `AgentResult` |
 | `memory.py` | `ConversationMemory` and its truncation policy |
-| `trace.py` | `Trace`: every step as data, rendered as text or JSON |
+| `trace.py` | `Trace`: every step as data with a timestamp, rendered as text, JSON or JSON Lines |
 | `models/base.py` | The `Model` protocol (one method: `generate`) |
 | `models/scripted.py` | `ScriptedModel`: replays a JSON script |
 | `models/anthropic.py` | `AnthropicModel`: adapter for the Messages API tool-use format (optional extra) |
 | `builtins/` | `calculator`, `search_files`, `read_file`, `current_time`, `add_note` / `list_notes` / `search_notes` |
-| `cli.py` | `mini-agent run` and `mini-agent tools` |
+| `cli.py`, `__main__.py` | `mini-agent run` and `mini-agent tools`; also `python -m mini_agent` |
 
 Design decisions worth knowing:
 
 - **Tools are plain functions.** `@tool` reads the signature and docstring and builds
-  the schema. Supported hints: `str`, `int`, `float`, `bool`, `list[T]`, `tuple[...]`,
+  the schema. The description sent to the model is the whole docstring up to the first
+  section heading (`Args:`, `Returns:`, `Raises:`), not only its first line; `Args:`
+  entries become parameter descriptions. Supported hints: `str`, `int`, `float`, `bool`, `list[T]`, `tuple[...]`,
   `dict[str, T]`, `Literal[...]`, `Optional[T]`, unions, `Annotated[T, "description"]`,
   and dataclasses made of these, nested as deep as you like. Anything else fails at
   decoration time, not at call time.
@@ -66,9 +68,17 @@ Design decisions worth knowing:
   this, so calling `ToolRegistry.execute` directly does not skip it.
 - **Tool calls never raise into the loop.** Unknown tools, invalid arguments and
   exceptions inside a tool all become error results that are sent back to the model,
-  which can then correct itself.
+  which can then correct itself. Every result, error messages included, is cut to
+  `max_output_chars` (4,000 by default).
 - **Tools only run when the model stopped for tool use.** If a turn was cut off or
-  refused, any tool calls in it may be incomplete, so they are not executed.
+  refused, any tool calls in it may be incomplete, so they are not executed. They are
+  never dropped silently: the trace gets an `error` entry naming them, and the run does
+  not report `completed`. A `ModelResponse` built without a `stop_reason` gets
+  `tool_use` when it has tool calls and `end_turn` when it has none.
+- **Tool calls can run at the same time, if you ask.** By default the calls of one turn
+  run one after another. With `parallel_tools=N` (or `--parallel-tools N`) calls that
+  need no approval run in a thread pool; calls that need approval are still asked about
+  and run one at a time. Results always go back to the model in call order.
 - **Memory truncation is explicit.** The first message and the latest user message
   (the current task) are always kept, followed by the most recent messages up to
   `max_messages`. A tool result is never sent without its call, and the latest exchange
@@ -80,11 +90,19 @@ Design decisions worth knowing:
 - **File access is confined to one directory.** `search_files` and `read_file` share one
   check: paths and patterns containing `..` or an absolute path are rejected, and every
   path is resolved, following symlinks, and must still be inside the sandbox.
+- **Hidden files are off limits by default.** Dotfiles and everything inside a
+  dot-directory (`.env`, `.git/config`, `.ssh/`) are skipped by `search_files` and
+  refused by `read_file`, also when reached through a symlink with an ordinary name.
+  `--include-hidden`, or `include_hidden=True` in the library, turns that off.
+- **Text output is escaped.** The text trace and the approval prompt show control
+  characters as `\x1b`-style escapes, so a file or a model reply cannot clear the screen
+  or rewrite earlier lines. `--json` output and the trace data are not altered.
 
 ## Install
 
-Requires Python 3.11 or newer. First developed on Python 3.14.6 (Windows); the current
-version was tested on Python 3.11.18 and 3.14.9 (Linux).
+Requires Python 3.11 or newer. The current version was developed and tested on Python
+3.12 (Linux); the GitHub Actions workflow runs the tests on Python 3.11 to 3.14 on Linux
+and on Python 3.13 on Windows.
 
 ```bash
 git clone https://github.com/Aryan774-code/mini-agent.git
@@ -94,8 +112,11 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-The only development dependency is `pytest`. The Anthropic adapter needs the
-optional extra: `pip install -e ".[anthropic]"`.
+There are no runtime dependencies. The `dev` extra installs the tools the checks use:
+`pytest`, `pytest-cov`, `ruff`, `mypy`, `build` and `twine`. The Anthropic adapter needs
+the optional extra: `pip install -e ".[anthropic]"`.
+
+`mini-agent --version` and `python -m mini_agent --version` print the installed version.
 
 ## Usage
 
@@ -133,7 +154,8 @@ Finished: completed after 4 step(s)
 Final answer: Order 1041 is 12 widgets at 19.99 each, which comes to 239.88. I saved that as a note.
 ```
 
-The model's lines come from `examples/demo.json`; the tool calls are really
+The trace is printed as the run goes, one event at a time, not when it ends. The model's
+lines come from `examples/demo.json`; the tool calls are really
 executed, and the `result:` lines are their real output. `{{last_result}}` and
 `{{result:N}}` in a script are filled in from those results, which is how the
 note and the final answer contain `239.88`.
@@ -187,7 +209,6 @@ mini-agent run "Note the first order" --script examples/approval.json --sandbox 
 ```
 
 ```
-Approve add_note({"text": "Check order 1041"})? [y/N] n
 Task: Note the first order
 
 [step 1]
@@ -199,6 +220,7 @@ Task: Note the first order
 [step 2]
   model:  Trying to save a note about it.
   call:   add_note({"text": "Check order 1041"})
+Approve add_note({"text": "Check order 1041"})? [y/N] n
   approval: denied (by the user)
   error:  add_note did not run: approval denied (by the user)
 
@@ -221,9 +243,26 @@ code 130.
 | `--max-steps N` | Maximum model calls (default 8). Exit code is 1 if the run did not complete. |
 | `--max-messages N` | Size of the context window kept by memory (default 40) |
 | `--require-approval TOOL` | Ask on the terminal before each call to `TOOL` (repeatable, or `all`) |
+| `--parallel-tools N` | Run up to `N` tool calls of one turn at the same time (default 1) |
+| `--sandbox DIR` | The only directory `search_files` and `read_file` may read (default: current directory) |
+| `--include-hidden` | Let the file tools see dotfiles and dot-directories such as `.env` and `.git` |
 | `--notes FILE` | Persist notes to a JSON file instead of keeping them in memory |
-| `--json` | Print the trace as JSON |
+| `--json` | Print the trace as JSON when the run ends, instead of text as it happens |
+| `--trace-out FILE` | Also write the trace to `FILE` as JSON Lines, with timestamps and durations |
+| `--version` | Print the version |
 | `mini-agent tools --sandbox DIR` | Print the built-in tool definitions as JSON |
+
+`--trace-out` writes one JSON object per event, as it happens, so an interrupted run
+still leaves the events up to that point. Each line has a UTC `time`; `model` and
+`tool_result` lines also have `duration_s`, the seconds the model call or the tool took:
+
+```json
+{"time": "2026-12-29T09:15:02.118Z", "step": 2, "kind": "tool_result", "duration_s": 0.000041, "id": "call_2", "name": "calculator", "content": "239.88", "is_error": false}
+```
+
+A script is checked when it is loaded. A tool call without a `name`, or a misspelt key
+such as `tool_call`, stops the command with exit code 2 and a message naming the step,
+before anything runs.
 
 ### As a library
 
@@ -254,9 +293,48 @@ print(result.stopped)   # completed
 print(add.to_schema())  # the JSON definition sent to the model
 ```
 
-`result.stopped` is `completed`, `max_steps`, `model_error`, or the model's own
-stop reason (for example `max_tokens` or `refusal`). `result.trace.to_dict()`
-gives the whole run as data.
+`result.stopped` is `completed`, `max_steps`, `model_error`, `tool_calls_not_run`, or
+the model's own stop reason (for example `max_tokens` or `refusal`).
+`result.trace.to_dict()` gives the whole run as data; `result.trace.to_records()` and
+`result.trace.write_jsonl(path)` add a timestamp and durations to each event.
+
+To follow a run while it is going, pass `on_event`. It is called with each `TraceEvent`
+as it is recorded; `render_event` turns one into the same text the command line prints.
+`parallel_tools` lets the tool calls of one turn run at the same time:
+
+```python
+import time
+
+from mini_agent import Agent, ToolRegistry, tool
+from mini_agent.models import ScriptedModel
+
+
+@tool
+def fetch(name: str) -> str:
+    """Pretend to fetch something slow."""
+    time.sleep(0.2)
+    return f"{name} ok"
+
+
+model = ScriptedModel([
+    {"tool_calls": [{"name": "fetch", "arguments": {"name": n}} for n in ("a", "b", "c")]},
+    {"text": "Fetched: {{result:1}}, {{result:2}}, {{result:3}}."},
+])
+agent = Agent(
+    model,
+    ToolRegistry([fetch]),
+    parallel_tools=3,
+    on_event=lambda event: print(event.step, event.kind),
+)
+started = time.perf_counter()
+result = agent.run("Fetch a, b and c")
+print(result.output)                         # Fetched: a ok, b ok, c ok.
+print(time.perf_counter() - started < 0.5)   # True: three 0.2 s calls overlapped
+```
+
+Tools that run in parallel are called from worker threads, so they must be safe to call
+that way. The built-in tools are. A hook that raises is ignored, so a broken display
+cannot stop a run.
 
 Dataclass parameters and an approver together:
 
@@ -357,21 +435,26 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-Result on Python 3.14.9, Linux (Python 3.11.18 gives the same count):
+The tests that use symlinks, including the ones checking that file access does not follow
+a symlink out of the sandbox or to a hidden file, are skipped where the operating system
+does not allow creating symlinks, which is common on Windows.
 
+The suite is fully offline: no test makes a network call or needs an API key. The
+Anthropic adapter's error handling is tested against a stand-in for the SDK's exception
+classes, and the examples in this README are run as tests, so they cannot drift from
+what the code does.
+
+The same checks run in GitHub Actions (`.github/workflows/tests.yml`) on every pull
+request and every push to `main`:
+
+```bash
+ruff check .
+mypy src
+python -m pytest --cov --cov-fail-under=94
+python -m build && twine check dist/*
 ```
-186 passed in 0.28s
-```
 
-The tests that use symlinks, including the ones checking that file access does not follow a
-symlink out of the sandbox, ran there. They are skipped where the operating system does
-not allow creating symlinks, which is common on Windows. The current version has not been
-run on Windows.
-
-The suite is fully offline: no test makes a network call or needs an API key.
-
-A GitHub Actions workflow (`.github/workflows/tests.yml`) runs the same command on
-every push and pull request for Python 3.11 and 3.13.
+Tests run on Python 3.11, 3.12, 3.13 and 3.14 on Linux, and on Python 3.13 on Windows.
 
 ## Limitations
 
@@ -379,8 +462,11 @@ every push and pull request for Python 3.11 and 3.13.
   file. It demonstrates the runtime, not intelligence.
 - **The Anthropic adapter is untested against the real API**, and the symlink
   protection for file access is untested on Windows, as described above.
-- **Synchronous and sequential.** One model call at a time, and tool calls within a
-  turn run one after another. No streaming.
+- **Synchronous, and sequential unless you opt in.** One model call at a time. Tool
+  calls within a turn run one after another unless `parallel_tools` is set, and then
+  they run in threads, not processes: a tool that is not thread-safe, or that holds
+  Python's interpreter lock for a long computation, gains nothing. A tool that never
+  returns cannot be cancelled. No streaming.
 - **Truncation, not summarisation.** Old messages are simply left out of the
   context window. With the Anthropic adapter this also discards the model's earlier
   reasoning blocks, so long runs lose context abruptly.
@@ -388,22 +474,27 @@ every push and pull request for Python 3.11 and 3.13.
   parameters; validation covers only what the generator emits. For a union of
   dataclasses, the first member whose fields fit is used.
 - **File tools handle UTF-8 text up to 1 MB.** `search_files` skips anything else and
-  `read_file` reports an error. They can read every such file in the sandbox, which is
-  the current directory unless `--sandbox` is given, so do not point it at a directory
-  holding secrets such as a `.env` file.
+  `read_file` reports an error. `search_files` reads at most 2,000 files per call and
+  says so when it stops early.
+- **Hiding dotfiles is not secret detection.** The file tools can read every other text
+  file in the sandbox, which is the current directory unless `--sandbox` is given. A
+  key saved as `credentials.txt` or `config/secrets.yaml` is still readable, so point
+  the sandbox at a directory you are happy for the model to see.
 - **`current_time` reports UTC only.**
 - **Approval is per call and off by default.** Decisions are not remembered, and no
   built-in tool is gated unless you ask for it. `Tool.invoke` and calling the function
   yourself bypass the check.
 - **No retries, no token budgeting, no refusal fallback.**
   A refused or cut-off model turn simply ends the run with that stop reason.
+- **Trace timestamps use the system clock**, so they can jump if the clock is changed
+  during a run. Durations are measured separately and are not affected.
 - **The sandbox is a path check, not an OS-level sandbox.** A program that swaps files
   between the check and the read could defeat it. Tools you add yourself
   run with your process's full permissions.
 
 ## Roadmap
 
-- Async loop with concurrent tool execution
+- Async loop, so that async tools can be used
 - Streaming model output into the trace
 - Summarising memory policy as an alternative to truncation
 
