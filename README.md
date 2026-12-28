@@ -74,7 +74,7 @@ Design decisions worth knowing:
 Requires Python 3.11 or newer. Developed and tested on Python 3.14.6 (Windows).
 
 ```bash
-git clone <this repository>
+git clone https://github.com/Aryan774-code/mini-agent.git
 cd mini-agent
 python -m venv .venv
 # Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
