@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from ..tools import Tool, ToolError, tool
@@ -11,6 +12,13 @@ MAX_LINE_CHARS = 200
 MAX_RESULTS_LIMIT = 100
 #: Below the registry's default output limit, so ``read_file`` can say where to continue.
 MAX_READ_CHARS = 3500
+#: ``search_files`` stops after reading this many files, however many match the glob.
+MAX_FILES_SCANNED = 2000
+
+
+def is_hidden(relative: Path | PurePosixPath) -> bool:
+    """True if any part of a sandbox-relative path starts with a dot (``.env``, ``.git/``)."""
+    return any(part.startswith(".") for part in relative.parts)
 
 
 class Sandbox:
@@ -20,11 +28,16 @@ class Sandbox:
     still inside the sandbox, so neither a crafted path nor a symlink can make
     a tool read anything outside it.
 
+    Dotfiles and anything inside a dot-directory (``.env``, ``.git/config``,
+    ``.ssh/``) are refused as well, because that is where credentials usually
+    live. Pass ``include_hidden=True`` to allow them.
+
     Raises:
         ValueError: if ``directory`` is not an existing directory.
     """
 
-    def __init__(self, directory: str | Path) -> None:
+    def __init__(self, directory: str | Path, *, include_hidden: bool = False) -> None:
+        self.include_hidden = include_hidden
         self.root = Path(directory).resolve()
         if not self.root.is_dir():
             raise ValueError(f"Sandbox directory does not exist: {directory}")
@@ -50,6 +63,12 @@ class Sandbox:
             resolved = candidate.resolve()
             if not resolved.is_relative_to(self.root):
                 raise ToolError("it is outside the sandbox")
+            # Checked on the path as given and on what it resolves to, so a
+            # visible symlink cannot be used to reach a hidden file.
+            if not self.include_hidden and (
+                is_hidden(resolved.relative_to(self.root)) or self._hidden_as_given(candidate)
+            ):
+                raise ToolError("hidden files (names starting with '.') are not available")
             if not resolved.is_file():
                 raise ToolError("no such file")
             with resolved.open("rb") as handle:
@@ -71,20 +90,67 @@ class Sandbox:
             lines.pop()
         return lines
 
+    def _hidden_as_given(self, candidate: Path) -> bool:
+        try:
+            return is_hidden(candidate.relative_to(self.root))
+        except ValueError:  # not written relative to the root; the resolved check covers it
+            return False
 
-def make_file_search(sandbox: str | Path) -> Tool:
+
+_BAD_RECURSIVE = re.compile(r"[^/\\]\*\*|\*\*[^/\\]")
+
+
+def make_file_search(
+    sandbox: str | Path, *, include_hidden: bool = False, max_files: int = MAX_FILES_SCANNED
+) -> Tool:
     """Create a ``search_files`` tool confined to ``sandbox``.
 
+    Args:
+        sandbox: The only directory the tool may read.
+        include_hidden: Also search dotfiles and dot-directories. Off by default.
+        max_files: Stop after reading this many files.
+
     Raises:
-        ValueError: if ``sandbox`` is not an existing directory.
+        ValueError: if ``sandbox`` is not an existing directory, or ``max_files`` is below 1.
     """
-    box = Sandbox(sandbox)
+    if max_files < 1:
+        raise ValueError("max_files must be at least 1")
+    box = Sandbox(sandbox, include_hidden=include_hidden)
+
+    def candidates(pattern: str) -> tuple[list[Path], bool]:
+        """Up to ``max_files`` files matching ``pattern``, and whether there were more."""
+        # pathlib rejects "a**b" with ValueError before Python 3.13 and accepts
+        # it from then on; refuse it everywhere so the tool behaves the same.
+        if _BAD_RECURSIVE.search(pattern):
+            raise ToolError("pattern: '**' must be a whole path component, as in '**/*.txt'")
+        found: list[Path] = []
+        try:
+            for candidate in box.root.rglob(pattern):
+                if not box.include_hidden and is_hidden(candidate.relative_to(box.root)):
+                    continue
+                try:
+                    if not candidate.is_file():
+                        continue
+                except OSError:
+                    continue
+                if len(found) >= max_files:
+                    return sorted(found), True
+                found.append(candidate)
+        except (OSError, RecursionError) as exc:  # unreadable directory, symlink loop
+            raise ToolError("the sandbox could not be listed") from exc
+        except Exception as exc:
+            # Which patterns pathlib refuses, and with what exception, differs
+            # between Python versions; the model gets one message for all of them.
+            raise ToolError(f"pattern is not a usable glob: {pattern!r}") from exc
+        return sorted(found), False
 
     @tool
     def search_files(query: str, pattern: str = "*", max_results: int = 20) -> str:
         """Search text files in the sandbox directory for a case-insensitive substring.
 
-        Returns matching lines as "path:line: text".
+        Returns matching lines as "path:line: text". Hidden files and
+        directories (names starting with ".") are not searched unless the
+        tool was set up to include them.
 
         Args:
             query: Text to look for.
@@ -97,9 +163,11 @@ def make_file_search(sandbox: str | Path) -> Tool:
         limit = max(1, min(int(max_results), MAX_RESULTS_LIMIT))
         needle = query.casefold()
 
+        files, more = candidates(pattern)
+        capped = f" Stopped after {max_files} files; use a narrower pattern." if more else ""
         matches: list[str] = []
         searched = 0
-        for candidate in sorted(box.root.rglob(pattern)):
+        for candidate in files:
             try:
                 lines = box.read_lines(candidate)
             except ToolError:
@@ -113,19 +181,23 @@ def make_file_search(sandbox: str | Path) -> Tool:
                         return "\n".join(matches)
 
         if not matches:
-            return f"No matches for {query!r} in {searched} file(s)."
-        return "\n".join(matches)
+            return f"No matches for {query!r} in {searched} file(s).{capped}"
+        return "\n".join(matches) + (f"\n({capped.strip()})" if capped else "")
 
     return search_files
 
 
-def make_file_reader(sandbox: str | Path) -> Tool:
+def make_file_reader(sandbox: str | Path, *, include_hidden: bool = False) -> Tool:
     """Create a ``read_file`` tool confined to ``sandbox``.
+
+    Args:
+        sandbox: The only directory the tool may read.
+        include_hidden: Also allow dotfiles and files in dot-directories. Off by default.
 
     Raises:
         ValueError: if ``sandbox`` is not an existing directory.
     """
-    box = Sandbox(sandbox)
+    box = Sandbox(sandbox, include_hidden=include_hidden)
 
     @tool
     def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> str:

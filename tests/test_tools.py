@@ -23,7 +23,8 @@ def book_table(
 ) -> str:
     """Reserve a table.
 
-    More detail that should not end up in the description.
+    More detail the model also needs,
+    on two lines.
 
     Args:
         name: Who the booking is for.
@@ -36,7 +37,9 @@ def book_table(
 def test_decorator_builds_name_description_and_schema() -> None:
     assert isinstance(book_table, Tool)
     assert book_table.name == "book_table"
-    assert book_table.description == "Reserve a table."
+    assert book_table.description == (
+        "Reserve a table.\n\nMore detail the model also needs, on two lines."
+    )
     assert book_table.parameters == {
         "type": "object",
         "properties": {
@@ -83,7 +86,7 @@ def test_decorator_accepts_overrides_and_stays_callable() -> None:
         (list[int], {"type": "array", "items": {"type": "integer"}}),
         (list, {"type": "array"}),
         (dict[str, float], {"type": "object", "additionalProperties": {"type": "number"}}),
-        (Optional[int], {"anyOf": [{"type": "integer"}, {"type": "null"}]}),
+        (Optional[int], {"anyOf": [{"type": "integer"}, {"type": "null"}]}),  # noqa: UP045
         (int | str, {"anyOf": [{"type": "integer"}, {"type": "string"}]}),
         (Literal[1, 2], {"enum": [1, 2], "type": "integer"}),
         (Any, {}),
@@ -185,7 +188,11 @@ def test_functions_the_loop_cannot_call_are_rejected_at_decoration_time() -> Non
 
 def test_defaults_without_a_json_form_are_left_out_of_the_schema() -> None:
     @tool
-    def odd(marker: Any = object(), limit: float = float("inf"), sizes: tuple[int, ...] = (1, 2)) -> str:
+    def odd(
+        marker: Any = object(),  # noqa: B008
+        limit: float = float("inf"),
+        sizes: tuple[int, ...] = (1, 2),
+    ) -> str:
         """Has unusual defaults."""
         return "ok"
 

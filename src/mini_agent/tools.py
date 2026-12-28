@@ -179,36 +179,69 @@ def _plain_dataclass(value: Any) -> dict[str, Any]:
     raise TypeError(f"{type(value).__name__} is not JSON serialisable")
 
 
+_ARG_SECTIONS = frozenset({"Args:", "Arguments:", "Parameters:", "Attributes:"})
+_OTHER_SECTIONS = frozenset(
+    {"Returns:", "Return:", "Raises:", "Yields:", "Yield:", "Example:", "Examples:"}
+)
+_ARG_ENTRY = re.compile(r"^(\w+)\s*(?:\([^)]*\))?:\s*(.*)$")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
 def _parse_docstring(doc: str | None) -> tuple[str, dict[str, str]]:
-    """Split a docstring into its summary and Google-style ``Args:`` / ``Attributes:`` entries."""
+    """Split a docstring into its description and Google-style ``Args:`` / ``Attributes:`` entries.
+
+    The description is everything before the first section heading (``Args:``,
+    ``Returns:``, ``Raises:`` ...): lines of a paragraph are joined with spaces
+    and paragraphs are separated by a blank line.
+    """
     if not doc:
         return "", {}
     lines = inspect.cleandoc(doc).splitlines()
-    summary_lines: list[str] = []
+
+    paragraphs: list[list[str]] = [[]]
     for line in lines:
-        if not line.strip():
+        stripped = line.strip()
+        if stripped in _ARG_SECTIONS or stripped in _OTHER_SECTIONS:
             break
-        summary_lines.append(line.strip())
+        if stripped:
+            paragraphs[-1].append(stripped)
+        elif paragraphs[-1]:
+            paragraphs.append([])
+    description = "\n\n".join(" ".join(part) for part in paragraphs if part)
 
     params: dict[str, str] = {}
-    in_args = False
+    header_indent: int | None = None  # indent of the "Args:" line while inside the section
+    entry_indent: int | None = None  # indent of the first entry below it
     current: str | None = None
     for line in lines:
         stripped = line.strip()
-        if stripped in ("Args:", "Arguments:", "Parameters:", "Attributes:"):
-            in_args = True
+        if header_indent is None:
+            if stripped in _ARG_SECTIONS:
+                header_indent, entry_indent, current = _indent(line), None, None
             continue
-        if not in_args:
+        if not stripped:
             continue
-        if stripped and not line.startswith((" ", "\t")):
-            break  # a new, unindented section such as "Returns:"
-        match = re.match(r"^(\w+)\s*(?:\([^)]*\))?:\s*(.*)$", stripped)
+        indent = _indent(line)
+        if indent <= header_indent:
+            # Back at the heading's level: the section is over. It may be
+            # followed directly by another argument section.
+            header_indent = _indent(line) if stripped in _ARG_SECTIONS else None
+            entry_indent, current = None, None
+            continue
+        if entry_indent is None:
+            entry_indent = indent
+        # Only a line at the entry indent can start a new argument. A deeper
+        # line continues the current one, even if it looks like "word: text".
+        match = _ARG_ENTRY.match(stripped) if indent <= entry_indent else None
         if match:
             current = match.group(1)
             params[current] = match.group(2)
-        elif current and stripped:
-            params[current] += " " + stripped
-    return " ".join(summary_lines), params
+        elif current:
+            params[current] = f"{params[current]} {stripped}".strip()
+    return description, params
 
 
 def build_parameters_schema(fn: Callable[..., Any]) -> dict[str, Any]:
@@ -436,8 +469,9 @@ def tool(
     """Turn a function into a :class:`Tool`.
 
     Use it bare (``@tool``) or with overrides (``@tool(name="search")``). The
-    tool's name defaults to the function name, its description to the first
-    paragraph of the docstring, and its parameter schema is derived from the
+    tool's name defaults to the function name, its description to the docstring
+    text before the first section heading such as ``Args:``, and its parameter
+    schema is derived from the
     type hints. ``@tool(requires_approval=True)`` makes every call wait for the
     agent's approver.
     """
@@ -529,17 +563,32 @@ class ToolRegistry:
         # The approver gets its own copy, so what it approves is what runs.
         return decide(dataclasses.replace(call, arguments=convert(call.arguments, Any)), approver)
 
+    def needs_approval(self, call: ToolCall) -> bool:
+        """True when ``call`` names a registered tool that requires approval."""
+        item = self._tools.get(call.name)
+        return item is not None and item.requires_approval
+
+    def _capped(self, text: str) -> str:
+        """Cut ``text`` to ``max_output_chars`` and say how much was left out."""
+        if len(text) <= self.max_output_chars:
+            return text
+        omitted = len(text) - self.max_output_chars
+        return f"{text[: self.max_output_chars]}\n... [truncated {omitted} characters]"
+
     def execute(self, call: ToolCall, decision: Decision | None = None) -> ToolResult:
         """Run one tool call. Never raises: failures become error results.
 
         A tool that requires approval only runs when ``decision`` approves it.
+        Every result, including an error message, is cut to ``max_output_chars``.
         """
+        content, is_error = self._run(call, decision)
+        return ToolResult(call.id, call.name, self._capped(content), is_error)
+
+    def _run(self, call: ToolCall, decision: Decision | None) -> tuple[str, bool]:
         item = self._tools.get(call.name)
         if item is None:
             available = ", ".join(sorted(self._tools)) or "(none)"
-            return ToolResult(
-                call.id, call.name, f"Unknown tool {call.name!r}. Available: {available}", True
-            )
+            return f"Unknown tool {call.name!r}. Available: {available}", True
         try:
             if item.requires_approval and not (decision and decision.approved is True):
                 item.check(call.arguments)
@@ -547,15 +596,8 @@ class ToolRegistry:
                 raise ToolError(
                     f"{call.name} did not run: approval denied" + (f" ({reason})" if reason else "")
                 )
-            output = item.invoke(call.arguments)
+            return item.invoke(call.arguments), False
         except ToolError as exc:
-            return ToolResult(call.id, call.name, str(exc) or f"{call.name} failed", True)
+            return str(exc) or f"{call.name} failed", True
         except (Exception, SystemExit) as exc:  # a bug in a tool must not crash the agent loop
-            return ToolResult(
-                call.id, call.name, f"{call.name} failed: {type(exc).__name__}: {exc}", True
-            )
-
-        if len(output) > self.max_output_chars:
-            omitted = len(output) - self.max_output_chars
-            output = f"{output[: self.max_output_chars]}\n... [truncated {omitted} characters]"
-        return ToolResult(call.id, call.name, output, False)
+            return f"{call.name} failed: {type(exc).__name__}: {exc}", True

@@ -29,6 +29,7 @@ def default_registry(
     *,
     notes_path: str | Path | None = None,
     clock: Callable[[], datetime] | None = None,
+    include_hidden: bool = False,
 ) -> ToolRegistry:
     """Return a registry holding every built-in tool.
 
@@ -36,13 +37,15 @@ def default_registry(
         sandbox: The only directory ``search_files`` and ``read_file`` may read.
         notes_path: Optional JSON file for persisting notes between runs.
         clock: Optional time source for ``current_time``.
+        include_hidden: Let the file tools see dotfiles and dot-directories
+            such as ``.env`` and ``.git``. Off by default.
     """
     return ToolRegistry(
         [
             calculator,
             make_current_time(clock),
-            make_file_search(sandbox),
-            make_file_reader(sandbox),
+            make_file_search(sandbox, include_hidden=include_hidden),
+            make_file_reader(sandbox, include_hidden=include_hidden),
             *make_notes_tools(NotesStore(notes_path)),
         ]
     )

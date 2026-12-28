@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -32,6 +35,7 @@ class NotesStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self._path = Path(path) if path is not None else None
         self._notes: list[Note] = []
+        self._lock = threading.Lock()  # tools may run in parallel
         if self._path is not None and self._path.exists():
             try:
                 raw = json.loads(self._path.read_text(encoding="utf-8"))
@@ -51,10 +55,11 @@ class NotesStore:
             raise ToolError("A note cannot be empty")
         if len(text) > MAX_NOTE_CHARS:
             raise ToolError(f"A note cannot be longer than {MAX_NOTE_CHARS} characters")
-        note = Note(max((n.id for n in self._notes), default=0) + 1, text)
-        self._save([*self._notes, note])
-        self._notes.append(note)
-        return note
+        with self._lock:
+            note = Note(max((n.id for n in self._notes), default=0) + 1, text)
+            self._save([*self._notes, note])
+            self._notes.append(note)
+            return note
 
     def all(self) -> list[Note]:
         """Return every note, oldest first."""
@@ -75,8 +80,26 @@ class NotesStore:
             data = (payload + "\n").encode("utf-8")
         except UnicodeEncodeError as exc:
             raise ToolError("The note contains characters that cannot be stored") from exc
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_bytes(data)
+        # Written to a temporary file beside the target and moved into place, so
+        # a crash or a full disk part-way through leaves the old notes intact.
+        # The error message leaves the path out: the model has no use for it.
+        temporary: str | None = None
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            handle, temporary = tempfile.mkstemp(
+                dir=self._path.parent, prefix=f".{self._path.name}.", suffix=".tmp"
+            )
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(data)
+            os.replace(temporary, self._path)
+        except OSError as exc:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+            reason = exc.strerror or type(exc).__name__
+            raise ToolError(f"The note could not be saved: {reason}") from exc
 
 
 def _format(notes: list[Note], empty: str) -> str:

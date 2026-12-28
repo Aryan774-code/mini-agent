@@ -12,6 +12,46 @@ from ..types import ModelRequest, ModelResponse, ToolCall
 from .base import ModelError
 
 _PLACEHOLDER = re.compile(r"\{\{\s*(last_result|result:(\d+))\s*\}\}")
+_STEP_KEYS = ("text", "tool_calls")
+_CALL_KEYS = ("name", "arguments")
+
+
+def _unknown_keys(found: Mapping[str, Any], allowed: tuple[str, ...], where: str) -> None:
+    for key in found:
+        if key not in allowed:
+            raise ModelError(
+                f"{where}: unknown key {str(key)!r} (allowed: {', '.join(allowed)})"
+            )
+
+
+def validate_steps(steps: Any) -> None:
+    """Check the shape of a script, so a typo is reported before the run starts.
+
+    Raises:
+        ModelError: naming the step, and the tool call within it, that is wrong.
+    """
+    if isinstance(steps, (str, bytes, Mapping)) or not isinstance(steps, Sequence):
+        raise ModelError("A script must be a list of steps")
+    for number, step in enumerate(steps, start=1):
+        where = f"step {number}"
+        if not isinstance(step, Mapping):
+            raise ModelError(f"{where}: must be an object, got {type(step).__name__}")
+        _unknown_keys(step, _STEP_KEYS, where)
+        if not isinstance(step.get("text", ""), str):
+            raise ModelError(f"{where}: 'text' must be a string")
+        calls = step.get("tool_calls", [])
+        if not isinstance(calls, (list, tuple)):
+            raise ModelError(f"{where}: 'tool_calls' must be a list")
+        for index, spec in enumerate(calls, start=1):
+            call = f"{where}, tool call {index}"
+            if not isinstance(spec, Mapping):
+                raise ModelError(f"{call}: must be an object, got {type(spec).__name__}")
+            _unknown_keys(spec, _CALL_KEYS, call)
+            name = spec.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ModelError(f"{call}: 'name' is required and must be a non-empty string")
+            if not isinstance(spec.get("arguments", {}), Mapping):
+                raise ModelError(f"{call}: 'arguments' must be an object")
 
 
 class ScriptedModel:
@@ -28,9 +68,14 @@ class ScriptedModel:
 
     Args:
         steps: The turns to replay.
+
+    Raises:
+        ModelError: if a step is malformed, for example a tool call without a
+            ``name`` or a misspelt key such as ``tool_call``.
     """
 
     def __init__(self, steps: Sequence[Mapping[str, Any]]) -> None:
+        validate_steps(steps)
         self._steps = [dict(step) for step in steps]
         self._index = 0
         self._calls_made = 0
@@ -45,9 +90,12 @@ class ScriptedModel:
         except json.JSONDecodeError as exc:
             raise ModelError(f"Script {str(path)!r} is not valid JSON: {exc}") from exc
         steps = data.get("steps") if isinstance(data, dict) else None
-        if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+        if not isinstance(steps, list):
             raise ModelError(f"Script {str(path)!r} must be an object with a 'steps' list")
-        return cls(steps)
+        try:
+            return cls(steps)
+        except ModelError as exc:
+            raise ModelError(f"Script {str(path)!r}: {exc}") from exc
 
     @property
     def remaining(self) -> int:
