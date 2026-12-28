@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mini-agent"
+version = "0.1.0"
+description = "A minimal tool-calling agent framework, written from scratch to show how agent loops work."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Aryan774-code" }]
+dependencies = []
+
+[project.optional-dependencies]
+anthropic = ["anthropic>=2.25"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+mini-agent = "mini_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
