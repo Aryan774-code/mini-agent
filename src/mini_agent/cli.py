@@ -144,11 +144,15 @@ def _print_json(trace: Trace) -> None:
 class _Reporter:
     """Receives trace events as they happen: prints them and writes the trace file."""
 
-    def __init__(self, live: bool, trace_file: IO[str] | None) -> None:
+    def __init__(self, live: bool, trace_file: IO[str] | None = None) -> None:
         self._live = live
         self._file = trace_file
         self._previous_step = 0
         self.file_error: str | None = None
+
+    def write_to(self, trace_file: IO[str]) -> None:
+        """Start writing each event to ``trace_file`` as a line of JSON."""
+        self._file = trace_file
 
     def __call__(self, event: TraceEvent) -> None:
         if self._file is not None and self.file_error is None:
@@ -182,17 +186,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     trace_file: IO[str] | None = None
     try:
-        names = [item.name for item in registry.tools()]
-        gated = names if "all" in args.require_approval else args.require_approval
-        registry.require_approval(*gated)
+        # Every name is checked, so "all" cannot hide a misspelt one beside it.
+        registry.require_approval(*(name for name in args.require_approval if name != "all"))
+        if "all" in args.require_approval:
+            registry.require_approval(*(item.name for item in registry.tools()))
         model = _build_model(args)
-        if args.trace_out:
-            try:
-                trace_file = open(args.trace_out, "w", encoding="utf-8")  # noqa: SIM115
-            except OSError as exc:
-                reason = exc.strerror or type(exc).__name__
-                raise ValueError(f"Cannot write trace file {args.trace_out!r}: {reason}") from exc
-        reporter = _Reporter(live=not args.json, trace_file=trace_file)
+        reporter = _Reporter(live=not args.json)
         agent = Agent(
             model,
             registry,
@@ -202,9 +201,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             on_event=reporter,
             parallel_tools=args.parallel_tools,
         )
+        # Opened last: opening empties the file, which a command that is about
+        # to be rejected must not do to the trace of an earlier run.
+        if args.trace_out:
+            try:
+                trace_file = open(args.trace_out, "w", encoding="utf-8", newline="\n")  # noqa: SIM115
+            except OSError as exc:
+                reason = exc.strerror or type(exc).__name__
+                raise ValueError(f"Cannot write trace file {args.trace_out!r}: {reason}") from exc
+            reporter.write_to(trace_file)
     except (ModelError, ValueError) as exc:
-        if trace_file is not None:
-            trace_file.close()
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

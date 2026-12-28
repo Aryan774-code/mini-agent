@@ -62,20 +62,22 @@ def schema_for(annotation: Any, _parents: tuple[type, ...] = ()) -> dict[str, An
         return {}
     if annotation is None or annotation is type(None):
         return {"type": "null"}
+    origin = typing.get_origin(annotation)
+    args = typing.get_args(annotation)
+
+    # Before anything that hashes the annotation: Annotated metadata may be a
+    # list or a dict, which cannot be hashed.
+    if origin is Annotated:
+        schema = schema_for(args[0], _parents)
+        description = next((meta for meta in args[1:] if isinstance(meta, str)), None)
+        return {**schema, "description": description} if description else schema
+
     if annotation in _PRIMITIVES:
         return {"type": _PRIMITIVES[annotation]}
     if _is_dataclass_type(annotation):
         if annotation in _parents:
             raise TypeError(f"Recursive dataclasses are not supported: {annotation.__name__}")
         return _dataclass_schema(annotation, (*_parents, annotation))
-
-    origin = typing.get_origin(annotation)
-    args = typing.get_args(annotation)
-
-    if origin is Annotated:
-        schema = schema_for(args[0], _parents)
-        description = next((meta for meta in args[1:] if isinstance(meta, str)), None)
-        return {**schema, "description": description} if description else schema
 
     if origin is Literal:
         kinds = {_PRIMITIVES.get(type(value)) for value in args}
@@ -498,10 +500,16 @@ class ToolRegistry:
     Args:
         tools: Tools to register up front.
         max_output_chars: Longer tool outputs are cut to this length so a
-            single call cannot flood the conversation.
+            single call cannot flood the conversation. A short notice saying
+            how much was left out is added after the cut.
+
+    Raises:
+        ValueError: if ``max_output_chars`` is negative.
     """
 
     def __init__(self, tools: Sequence[Tool] = (), *, max_output_chars: int = 4000) -> None:
+        if max_output_chars < 0:
+            raise ValueError("max_output_chars must not be negative")
         self._tools: dict[str, Tool] = {}
         self.max_output_chars = max_output_chars
         for item in tools:

@@ -18,10 +18,10 @@ from dataclasses import dataclass, field
 
 from .approval import Approver, Decision
 from .memory import ConversationMemory
-from .models.base import Model
+from .models.base import Model, ModelError
 from .tools import ToolRegistry
 from .trace import Trace, TraceEvent
-from .types import Message, ModelRequest, ToolCall, ToolResult
+from .types import Message, ModelRequest, ModelResponse, ToolCall, ToolResult
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a careful assistant that can call tools. Use a tool when it helps, "
@@ -29,6 +29,28 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 _NORMAL_STOPS = frozenset({"end_turn", "stop_sequence"})
+
+
+def _checked_usage(response: object) -> dict[str, int]:
+    """Return the usage counts of a model's reply, after checking the reply's shape.
+
+    Raises:
+        ModelError: if ``response`` is not a well-formed :class:`ModelResponse`.
+            A custom model can return anything; the loop must not crash on it.
+    """
+    if not isinstance(response, ModelResponse):
+        raise ModelError(f"malformed response: got {type(response).__name__}, not a ModelResponse")
+    if not isinstance(response.text, str) or not isinstance(response.stop_reason, str):
+        raise ModelError("malformed response: text and stop_reason must be strings")
+    for call in response.tool_calls:
+        if not (
+            isinstance(call, ToolCall) and isinstance(call.id, str) and isinstance(call.name, str)
+        ):
+            raise ModelError("malformed response: tool_calls must hold ToolCall objects")
+    try:
+        return {str(key): int(value) for key, value in response.usage.items()}
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise ModelError("malformed response: usage must map names to whole numbers") from exc
 
 
 @dataclass
@@ -39,6 +61,10 @@ class AgentResult:
     ended early: ``"max_steps"``, ``"model_error"``, ``"tool_calls_not_run"``
     (the model asked for tools on a turn it also declared finished), or the
     model's own stop reason (for example ``"max_tokens"`` or ``"refusal"``).
+
+    A run stopped by Ctrl-C returns no result: :meth:`Agent.run` re-raises the
+    ``KeyboardInterrupt`` after recording a ``finish`` event whose ``stopped``
+    is ``"interrupted"``.
     """
 
     output: str
@@ -112,74 +138,83 @@ class Agent:
             trace.add(steps, "finish", stopped=stopped, steps=steps, output=last_text, usage=usage)
             return AgentResult(last_text, stopped, steps, trace, usage, error)
 
-        for step in range(1, self.max_steps + 1):
-            window = self.memory.window()
-            request = ModelRequest(
-                system=self.system,
-                messages=window.messages,
-                tools=self.registry.tools(),
-                history_truncated=window.truncated,
-            )
-            started = time.perf_counter()
-            try:
-                response = self.model.generate(request)
-            except Exception as exc:  # any model failure ends the run cleanly
-                message = f"{type(exc).__name__}: {exc}"
-                trace.add(step, "error", message=message)
-                return finish("model_error", step, message)
-            model_seconds = time.perf_counter() - started
+        step = 0
+        try:
+            for step in range(1, self.max_steps + 1):
+                window = self.memory.window()
+                request = ModelRequest(
+                    system=self.system,
+                    messages=window.messages,
+                    tools=self.registry.tools(),
+                    history_truncated=window.truncated,
+                )
+                started = time.perf_counter()
+                try:
+                    response = self.model.generate(request)
+                    step_usage = _checked_usage(response)
+                except Exception as exc:  # any model failure ends the run cleanly
+                    message = f"{type(exc).__name__}: {exc}"
+                    trace.add(step, "error", message=message)
+                    return finish("model_error", step, message)
+                model_seconds = time.perf_counter() - started
 
-            for key, value in response.usage.items():
-                usage[key] = usage.get(key, 0) + int(value)
-            last_text = response.text or last_text
-            trace.add(
-                step,
-                "model",
-                text=response.text,
-                tool_calls=[call.name for call in response.tool_calls],
-                stop_reason=response.stop_reason,
-                dropped=window.dropped,
-                duration=model_seconds,
-            )
+                for key, value in step_usage.items():
+                    usage[key] = usage.get(key, 0) + value
+                last_text = response.text or last_text
+                trace.add(
+                    step,
+                    "model",
+                    text=response.text,
+                    tool_calls=[call.name for call in response.tool_calls],
+                    stop_reason=response.stop_reason,
+                    dropped=window.dropped,
+                    duration=model_seconds,
+                )
 
-            if response.stop_reason != "tool_use":
-                # Tool calls on a turn that did not stop for tool use (cut off by
-                # max_tokens, refused, ...) may be incomplete, so they are never
-                # run and are not kept in memory.
-                self.memory.add(
-                    Message(
-                        "assistant",
-                        response.text,
-                        raw=None if response.tool_calls else response.raw,
+                if response.stop_reason != "tool_use":
+                    # Tool calls on a turn that did not stop for tool use (cut off by
+                    # max_tokens, refused, ...) may be incomplete, so they are never
+                    # run and are not kept in memory.
+                    self.memory.add(
+                        Message(
+                            "assistant",
+                            response.text,
+                            raw=None if response.tool_calls else response.raw,
+                        )
                     )
-                )
-                finished = response.stop_reason in _NORMAL_STOPS
+                    finished = response.stop_reason in _NORMAL_STOPS
+                    if not response.tool_calls:
+                        return finish("completed" if finished else response.stop_reason, step)
+                    # Never drop tool calls silently: say so in the trace, and do not
+                    # report the run as completed when work the model asked for was
+                    # not done.
+                    names = ", ".join(call.name for call in response.tool_calls)
+                    message = (
+                        f"{len(response.tool_calls)} tool call(s) not run because the turn "
+                        f"stopped with {response.stop_reason!r} instead of 'tool_use': {names}"
+                    )
+                    trace.add(step, "error", message=message)
+                    return finish("tool_calls_not_run" if finished else response.stop_reason, step, message)
+
                 if not response.tool_calls:
-                    return finish("completed" if finished else response.stop_reason, step)
-                # Never drop tool calls silently: say so in the trace, and do not
-                # report the run as completed when work the model asked for was
-                # not done.
-                names = ", ".join(call.name for call in response.tool_calls)
-                message = (
-                    f"{len(response.tool_calls)} tool call(s) not run because the turn "
-                    f"stopped with {response.stop_reason!r} instead of 'tool_use': {names}"
+                    message = "Model stopped for tool use but requested no tools"
+                    trace.add(step, "error", message=message)
+                    return finish("model_error", step, message)
+
+                results = self._run_tools(step, response.tool_calls, trace)
+                # The turn is stored together with its results, so an interrupt while a
+                # tool runs cannot leave an unanswered call in memory. All results go
+                # back in a single message, in call order.
+                self.memory.add(
+                    Message("assistant", response.text, response.tool_calls, raw=response.raw)
                 )
-                trace.add(step, "error", message=message)
-                return finish("tool_calls_not_run" if finished else response.stop_reason, step, message)
-
-            if not response.tool_calls:
-                message = "Model stopped for tool use but requested no tools"
-                trace.add(step, "error", message=message)
-                return finish("model_error", step, message)
-
-            results = self._run_tools(step, response.tool_calls, trace)
-            # The turn is stored together with its results, so an interrupt while a
-            # tool runs cannot leave an unanswered call in memory. All results go
-            # back in a single message, in call order.
-            self.memory.add(
-                Message("assistant", response.text, response.tool_calls, raw=response.raw)
-            )
-            self.memory.add(Message("tool", tool_results=tuple(results)))
+                self.memory.add(Message("tool", tool_results=tuple(results)))
+        except KeyboardInterrupt:
+            # Record the interrupt, so a live display and a trace file both end
+            # with a finish event, then let it carry on up to the caller.
+            trace.add(step, "error", message="Interrupted")
+            finish("interrupted", step)
+            raise
 
         return finish("max_steps", self.max_steps)
 

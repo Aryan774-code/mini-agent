@@ -38,11 +38,13 @@ class NotesStore:
         self._lock = threading.Lock()  # tools may run in parallel
         if self._path is not None and self._path.exists():
             try:
-                raw = json.loads(self._path.read_text(encoding="utf-8"))
+                # utf-8-sig: Windows editors often save "UTF-8 with BOM".
+                raw = json.loads(self._path.read_text(encoding="utf-8-sig"))
                 self._notes = [Note(int(item["id"]), str(item["text"])) for item in raw]
             except OSError as exc:
-                raise ValueError(f"Cannot read notes file {str(path)!r}: {exc.strerror}") from exc
-            except (ValueError, TypeError, KeyError) as exc:
+                reason = exc.strerror or type(exc).__name__
+                raise ValueError(f"Cannot read notes file {str(path)!r}: {reason}") from exc
+            except (ValueError, TypeError, KeyError, RecursionError) as exc:
                 raise ValueError(f"{str(path)!r} is not a valid notes file") from exc
 
     def __len__(self) -> int:

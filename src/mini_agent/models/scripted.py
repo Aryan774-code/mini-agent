@@ -84,11 +84,17 @@ class ScriptedModel:
     def from_file(cls, path: str | Path) -> ScriptedModel:
         """Load a script from a JSON file shaped like ``{"steps": [...]}``."""
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            # utf-8-sig: Windows editors often save "UTF-8 with BOM".
+            data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
         except OSError as exc:
-            raise ModelError(f"Cannot read script {str(path)!r}: {exc.strerror}") from exc
+            reason = exc.strerror or type(exc).__name__
+            raise ModelError(f"Cannot read script {str(path)!r}: {reason}") from exc
+        except UnicodeDecodeError as exc:
+            raise ModelError(f"Script {str(path)!r} is not UTF-8 text") from exc
         except json.JSONDecodeError as exc:
             raise ModelError(f"Script {str(path)!r} is not valid JSON: {exc}") from exc
+        except RecursionError as exc:
+            raise ModelError(f"Script {str(path)!r} is not valid JSON: nested too deeply") from exc
         steps = data.get("steps") if isinstance(data, dict) else None
         if not isinstance(steps, list):
             raise ModelError(f"Script {str(path)!r} must be an object with a 'steps' list")
