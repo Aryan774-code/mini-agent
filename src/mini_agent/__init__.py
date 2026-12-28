@@ -7,7 +7,7 @@ from .tools import Tool, ToolError, ToolRegistry, tool
 from .trace import Trace, TraceEvent
 from .types import Message, ModelRequest, ModelResponse, ToolCall, ToolResult
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Agent",

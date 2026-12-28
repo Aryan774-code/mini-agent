@@ -1,27 +1,89 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "mini-agent"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A minimal tool-calling agent framework, written from scratch to show how agent loops work."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Aryan774-code" }]
+keywords = ["agent", "tool-calling", "llm"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
 dependencies = []
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=2.25"]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "ruff>=0.17,<0.18",
+    "mypy>=1.11",
+    "build>=1.2",
+    "twine>=6.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/Aryan774-code/mini-agent"
+Repository = "https://github.com/Aryan774-code/mini-agent"
+Issues = "https://github.com/Aryan774-code/mini-agent/issues"
+Changelog = "https://github.com/Aryan774-code/mini-agent/blob/main/CHANGELOG.md"
 
 [project.scripts]
 mini-agent = "mini_agent.cli:main"
 
+[tool.setuptools.dynamic]
+version = { attr = "mini_agent.__version__" }
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+mini_agent = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.coverage.run]
+source = ["mini_agent"]
+branch = true
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+# The agent loop, the approver wrapper and the tool registry are boundaries that
+# must survive any failure in a model, an approver or a tool, so they catch
+# Exception on purpose.
+ignore = ["BLE001"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/mini_agent/builtins/calculator.py" = ["SIM102"]
+# Expected transcripts read best as a list of lines.
+"tests/*" = ["FLY002"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# The optional SDK is imported lazily and is not installed for type checking.
+module = ["anthropic"]
+ignore_missing_imports = true
