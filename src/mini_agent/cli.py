@@ -8,10 +8,13 @@ import sys
 from collections.abc import Sequence
 
 from .agent import Agent
+from .approval import Decision
 from .builtins import default_registry
 from .memory import ConversationMemory
 from .models.base import Model, ModelError
 from .models.scripted import ScriptedModel
+from .trace import Trace
+from .types import ToolCall
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument(
             "--sandbox",
             default=".",
-            help="Directory the search_files tool may read (default: current directory).",
+            help="Directory search_files and read_file may read (default: current directory).",
         )
         sub.add_argument(
             "--notes", default=None, help="JSON file for persisting notes (default: in memory)."
@@ -47,6 +50,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=40,
         help="Messages kept in the model's context window (default: 40).",
     )
+    run.add_argument(
+        "--require-approval",
+        action="append",
+        default=[],
+        metavar="TOOL",
+        help="Ask on the terminal before each call to TOOL; repeat for several tools, or "
+        "use 'all'. Without an interactive terminal these calls are denied.",
+    )
     run.add_argument("--json", action="store_true", help="Print the trace as JSON.")
     add_tool_options(run)
 
@@ -65,6 +76,36 @@ def _build_model(args: argparse.Namespace) -> Model:
     return AnthropicModel()
 
 
+def ask_on_terminal(call: ToolCall) -> Decision:
+    """Approver that asks the person at the terminal; denies when there is none.
+
+    The question goes to stderr so that ``--json`` output stays clean. Arguments
+    are shown as ASCII-only JSON, so control characters in them cannot disguise
+    what is being approved.
+    """
+    if sys.stdin is None or not sys.stdin.isatty():
+        return Decision(False, "approval needs an interactive terminal")
+    print(f"Approve {call.name}({json.dumps(call.arguments)})? [y/N] ", end="", file=sys.stderr)
+    sys.stderr.flush()
+    if sys.stdin.readline().strip().lower() in ("y", "yes"):
+        return Decision(True, "by the user")
+    return Decision(False, "by the user")
+
+
+def _print_trace(trace: Trace, as_json: bool) -> None:
+    """Print the trace, escaping what the output encoding cannot represent."""
+    text = json.dumps(trace.to_dict(), indent=2, ensure_ascii=False) if as_json else trace.render()
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        if as_json:
+            text = json.dumps(trace.to_dict(), indent=2)
+        else:
+            text = text.encode(encoding, "backslashreplace").decode(encoding)
+    print(text)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return a process exit code."""
     args = build_parser().parse_args(argv)
@@ -79,22 +120,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
+        names = [item.name for item in registry.tools()]
+        gated = names if "all" in args.require_approval else args.require_approval
+        registry.require_approval(*gated)
         model = _build_model(args)
         agent = Agent(
             model,
             registry,
             max_steps=args.max_steps,
             memory=ConversationMemory(args.max_messages),
+            approver=ask_on_terminal,
         )
     except (ModelError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    result = agent.run(args.task)
-    if args.json:
-        print(json.dumps(result.trace.to_dict(), indent=2, ensure_ascii=False))
-    else:
-        print(result.trace.render())
+    try:
+        result = agent.run(args.task)
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+    _print_trace(result.trace, args.json)
     return 0 if result.ok else 1
 
 

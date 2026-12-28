@@ -85,6 +85,25 @@ def test_calculator_limits_expensive_or_undefined_maths() -> None:
         evaluate("1+" * 150 + "1")
 
 
+def test_calculator_limits_the_digits_argument_of_round() -> None:
+    # Rounding an int to -N digits computes 10 ** N, which would run for minutes.
+    with pytest.raises(ToolError, match="Too many digits to round"):
+        evaluate("round(7, -1000000000)")
+    assert evaluate("round(1250, -2)") == 1200
+
+
+@pytest.mark.parametrize("expression", ["1e999", "1e308 * 10", "1e999 - 1e999"])
+def test_calculator_reports_overflow_instead_of_inf_or_nan(expression: str) -> None:
+    with pytest.raises(ToolError, match="too large or undefined"):
+        evaluate(expression)
+
+
+def test_calculator_explains_results_with_too_many_digits() -> None:
+    huge = "*".join(["2**1000"] * 15)  # 4516 digits; Python refuses to print more than 4300
+    with pytest.raises(ToolError, match="too many digits to display"):
+        calculator.invoke({"expression": huge})
+
+
 def test_calculator_never_calls_eval(monkeypatch: pytest.MonkeyPatch) -> None:
     def forbidden(*args: object, **kwargs: object) -> None:
         raise AssertionError("eval/exec must not be used")
@@ -143,6 +162,22 @@ def test_search_does_not_follow_symlinks_out_of_the_sandbox(sandbox: Path) -> No
     assert "secret" not in make_file_search(sandbox).invoke({"query": "widget"})
 
 
+def test_one_unusable_path_does_not_fail_the_whole_search(sandbox: Path) -> None:
+    try:
+        os.symlink("loop.txt", sandbox / "loop.txt")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available on this system")
+    # Python 3.11 and 3.12 raise RuntimeError when resolving a symlink loop.
+    result = make_file_search(sandbox).invoke({"query": "widget", "pattern": "*.txt"})
+    assert result == "a.txt:2: Beta widget"
+
+
+def test_search_line_numbers_match_editors_and_ignore_a_bom(sandbox: Path) -> None:
+    (sandbox / "c.log").write_bytes(b"\xef\xbb\xbfgizmo one\r\npage\x0cbreak\r\ngizmo two\r\n")
+    search = make_file_search(sandbox)
+    assert search.invoke({"query": "gizmo"}) == "c.log:1: gizmo one\nc.log:3: gizmo two"
+
+
 def test_search_requires_a_query_and_an_existing_sandbox(sandbox: Path, tmp_path: Path) -> None:
     with pytest.raises(ToolError):
         make_file_search(sandbox).invoke({"query": "  "})
@@ -186,6 +221,26 @@ def test_notes_persist_to_a_json_file(tmp_path: Path) -> None:
     assert [note.text for note in reopened.all()] == ["first", "second"]
 
 
+def test_a_note_that_cannot_be_saved_does_not_erase_the_others(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    store = NotesStore(path)
+    store.add("precious")
+    with pytest.raises(ToolError, match="cannot be stored"):
+        store.add("lone surrogate \ud800")
+    assert [note.text for note in store.all()] == ["precious"]
+    assert [note.text for note in NotesStore(path).all()] == ["precious"]
+
+
+@pytest.mark.parametrize("content", ['{"a": 1}', "[1]", '[{"id": 1}]', "not json"])
+def test_a_damaged_notes_file_is_reported_by_name(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "notes.json"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="notes.json.* is not a valid notes file"):
+        NotesStore(path)
+    with pytest.raises(ValueError, match="Cannot read notes file"):
+        NotesStore(tmp_path)  # a directory
+
+
 # --- default registry -------------------------------------------------------
 
 
@@ -196,6 +251,7 @@ def test_default_registry_contains_every_builtin(sandbox: Path) -> None:
         "calculator",
         "current_time",
         "list_notes",
+        "read_file",
         "search_files",
         "search_notes",
     ]

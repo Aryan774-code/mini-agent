@@ -25,18 +25,22 @@ class ConversationMemory:
 
     The policy is deliberately simple:
 
-    * the first message (the original task) is always kept, so the model never
-      loses sight of what it was asked to do;
+    * the first message (the original task) and the latest user message (the
+      current task, when the memory is reused for several runs) are always
+      kept, so the model never loses sight of what it was asked to do;
     * after that, only the most recent messages are kept, up to
       ``max_messages`` in total;
-    * the window never starts with a ``tool`` message, because tool results
-      are meaningless without the assistant message that requested them.
+    * tool results are never kept without the assistant message that requested
+      them, because they are meaningless on their own;
+    * the latest exchange is always kept whole, even if that takes the window
+      over a very small ``max_messages``. Without it the model would never see
+      the results it just asked for.
 
     Nothing is deleted: :attr:`messages` always holds the full history, which
     is what the trace and tests read.
 
     Args:
-        max_messages: Upper bound on the window size. Must be at least 2.
+        max_messages: Target size of the window. Must be at least 2.
     """
 
     def __init__(self, max_messages: int = 40) -> None:
@@ -67,8 +71,15 @@ class ConversationMemory:
         if total <= self.max_messages:
             return Window(tuple(self._messages), 0)
 
-        tail = self._messages[-(self.max_messages - 1) :]
-        while tail and tail[0].role == "tool":
-            tail = tail[1:]
-        kept = [self._messages[0], *tail]
+        roles = [message.role for message in self._messages]
+        pinned = {0, max((i for i, role in enumerate(roles) if role == "user"), default=0)}
+        # Start from the latest exchange and extend backwards while there is room.
+        start = max((i for i, role in enumerate(roles) if role != "tool"), default=0)
+        for index in range(start - 1, -1, -1):
+            size = total - index + sum(pin < index for pin in pinned)
+            if size > self.max_messages:
+                break
+            if roles[index] != "tool":
+                start = index
+        kept = [self._messages[i] for i in sorted(pinned) if i < start] + self._messages[start:]
         return Window(tuple(kept), total - len(kept))

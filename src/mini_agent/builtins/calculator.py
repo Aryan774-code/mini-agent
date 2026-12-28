@@ -23,6 +23,14 @@ MAX_RESULT_BITS = 20_000
 
 Number = int | float
 
+
+def _round(value: Number, digits: int | None = None) -> Number:
+    """``round`` with a limit: rounding an int to -N digits computes ``10 ** N``."""
+    if digits is not None and abs(digits) > MAX_EXPONENT:
+        raise ToolError(f"Too many digits to round to (limit {MAX_EXPONENT})")
+    return round(value, digits)
+
+
 _BINARY_OPS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -38,7 +46,7 @@ _UNARY_OPS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
 _CONSTANTS: dict[str, float] = {"pi": math.pi, "e": math.e, "tau": math.tau}
 _FUNCTIONS: dict[str, Callable[..., Any]] = {
     "abs": abs,
-    "round": round,
+    "round": _round,
     "min": min,
     "max": max,
     "sqrt": math.sqrt,
@@ -71,6 +79,8 @@ def _check_number(value: Any) -> Number:
         raise ToolError("Only numbers are supported")
     if isinstance(value, int) and value.bit_length() > MAX_RESULT_BITS:
         raise ToolError("Result would be too large")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ToolError("Result is too large or undefined")
     return value
 
 
@@ -135,4 +145,8 @@ def calculator(expression: str) -> str:
     Args:
         expression: The expression to evaluate, for example "round(12 * 19.99, 2)".
     """
-    return str(evaluate(expression))
+    result = evaluate(expression)
+    try:
+        return str(result)
+    except ValueError as exc:  # Python limits how many digits it converts to text
+        raise ToolError("Result has too many digits to display") from exc

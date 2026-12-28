@@ -24,14 +24,22 @@ class NotesStore:
 
     Args:
         path: File to load from and save to. ``None`` keeps notes in memory only.
+
+    Raises:
+        ValueError: if ``path`` exists but is not a readable notes file.
     """
 
     def __init__(self, path: str | Path | None = None) -> None:
         self._path = Path(path) if path is not None else None
         self._notes: list[Note] = []
         if self._path is not None and self._path.exists():
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-            self._notes = [Note(int(item["id"]), str(item["text"])) for item in raw]
+            try:
+                raw = json.loads(self._path.read_text(encoding="utf-8"))
+                self._notes = [Note(int(item["id"]), str(item["text"])) for item in raw]
+            except OSError as exc:
+                raise ValueError(f"Cannot read notes file {str(path)!r}: {exc.strerror}") from exc
+            except (ValueError, TypeError, KeyError) as exc:
+                raise ValueError(f"{str(path)!r} is not a valid notes file") from exc
 
     def __len__(self) -> int:
         return len(self._notes)
@@ -44,8 +52,8 @@ class NotesStore:
         if len(text) > MAX_NOTE_CHARS:
             raise ToolError(f"A note cannot be longer than {MAX_NOTE_CHARS} characters")
         note = Note(max((n.id for n in self._notes), default=0) + 1, text)
+        self._save([*self._notes, note])
         self._notes.append(note)
-        self._save()
         return note
 
     def all(self) -> list[Note]:
@@ -57,12 +65,18 @@ class NotesStore:
         needle = query.casefold()
         return [note for note in self._notes if needle in note.text.casefold()]
 
-    def _save(self) -> None:
+    def _save(self, notes: list[Note]) -> None:
         if self._path is None:
             return
+        payload = json.dumps([asdict(note) for note in notes], indent=2, ensure_ascii=False)
+        # Encode before opening: opening truncates the file, so a failure after
+        # that point would lose every note already saved.
+        try:
+            data = (payload + "\n").encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ToolError("The note contains characters that cannot be stored") from exc
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps([asdict(note) for note in self._notes], indent=2, ensure_ascii=False)
-        self._path.write_text(payload + "\n", encoding="utf-8")
+        self._path.write_bytes(data)
 
 
 def _format(notes: list[Note], empty: str) -> str:

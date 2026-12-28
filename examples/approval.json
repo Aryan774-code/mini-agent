@@ -1,0 +1,20 @@
+{
+  "description": "Reads part of a file, then asks to save a note. Run with --require-approval add_note to see the approval step.",
+  "steps": [
+    {
+      "text": "Reading the first order.",
+      "tool_calls": [
+        {"name": "read_file", "arguments": {"path": "orders.txt", "start_line": 3, "end_line": 3}}
+      ]
+    },
+    {
+      "text": "Trying to save a note about it.",
+      "tool_calls": [
+        {"name": "add_note", "arguments": {"text": "Check order 1041"}}
+      ]
+    },
+    {
+      "text": "The note step returned: {{last_result}}"
+    }
+  ]
+}

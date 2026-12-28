@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .approval import Approver
 from .memory import ConversationMemory
 from .models.base import Model
 from .tools import ToolRegistry
@@ -58,6 +59,8 @@ class Agent:
         system: System prompt sent on every step.
         max_steps: Maximum number of model calls per run.
         memory: Conversation store; pass one in to continue an earlier conversation.
+        approver: Asked before each call to a tool marked ``requires_approval``.
+            Without one, those calls are denied.
     """
 
     def __init__(
@@ -68,6 +71,7 @@ class Agent:
         system: str = DEFAULT_SYSTEM_PROMPT,
         max_steps: int = 8,
         memory: ConversationMemory | None = None,
+        approver: Approver | None = None,
     ) -> None:
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1")
@@ -76,6 +80,7 @@ class Agent:
         self.system = system
         self.max_steps = max_steps
         self.memory = memory if memory is not None else ConversationMemory()
+        self.approver = approver
 
     def run(self, task: str) -> AgentResult:
         """Work on ``task`` until the model finishes or a limit is reached."""
@@ -135,13 +140,20 @@ class Agent:
                 trace.add(step, "error", message=message)
                 return finish("model_error", step, message)
 
-            self.memory.add(
-                Message("assistant", response.text, response.tool_calls, raw=response.raw)
-            )
             results = []
             for call in response.tool_calls:
                 trace.add(step, "tool_call", id=call.id, name=call.name, arguments=call.arguments)
-                result = self.registry.execute(call)
+                decision = self.registry.review(call, self.approver)
+                if decision is not None:
+                    trace.add(
+                        step,
+                        "approval",
+                        id=call.id,
+                        name=call.name,
+                        approved=decision.approved,
+                        reason=decision.reason,
+                    )
+                result = self.registry.execute(call, decision)
                 trace.add(
                     step,
                     "tool_result",
@@ -151,7 +163,12 @@ class Agent:
                     is_error=result.is_error,
                 )
                 results.append(result)
-            # All results go back in a single message, in call order.
+            # The turn is stored together with its results, so an interrupt while a
+            # tool runs cannot leave an unanswered call in memory. All results go
+            # back in a single message, in call order.
+            self.memory.add(
+                Message("assistant", response.text, response.tool_calls, raw=response.raw)
+            )
             self.memory.add(Message("tool", tool_results=tuple(results)))
 
         return finish("max_steps", self.max_steps)

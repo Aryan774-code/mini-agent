@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -233,6 +234,37 @@ def test_memory_carries_over_between_runs() -> None:
         "second question",
         "second answer",
     ]
+
+
+def test_tools_cannot_rewrite_history_by_modifying_their_arguments() -> None:
+    @tool
+    def drain(items: list[int], extra: Any) -> int:
+        """Empty the list it was given."""
+        extra["touched"] = True
+        total = sum(items)
+        items.clear()
+        return total
+
+    arguments = {"items": [1, 2, 3], "extra": {}}
+    model = ScriptedModel([{"tool_calls": [_call("drain", **arguments)]}, {"text": "{{last_result}}"}])
+    agent = Agent(model, ToolRegistry([drain]))
+    result = agent.run("sum")
+
+    assert result.output == "6"
+    assert result.trace.of_kind("tool_call")[0].data["arguments"] == {"items": [1, 2, 3], "extra": {}}
+    assert agent.memory.messages[1].tool_calls[0].arguments == {"items": [1, 2, 3], "extra": {}}
+
+
+def test_an_interrupted_tool_leaves_no_unanswered_call_in_memory() -> None:
+    @tool
+    def interrupted() -> str:
+        """Simulate Ctrl-C while a tool runs."""
+        raise KeyboardInterrupt
+
+    agent = Agent(ScriptedModel([{"tool_calls": [_call("interrupted")]}]), ToolRegistry([interrupted]))
+    with pytest.raises(KeyboardInterrupt):
+        agent.run("task")
+    assert [m.role for m in agent.memory.messages] == ["user"]
 
 
 def test_max_steps_must_be_positive() -> None:

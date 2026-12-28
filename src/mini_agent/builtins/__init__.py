@@ -9,7 +9,7 @@ from pathlib import Path
 from ..tools import ToolRegistry
 from .calculator import calculator, evaluate
 from .clock import make_current_time
-from .files import make_file_search
+from .files import make_file_reader, make_file_search
 from .notes import NotesStore, make_notes_tools
 
 __all__ = [
@@ -18,6 +18,7 @@ __all__ = [
     "default_registry",
     "evaluate",
     "make_current_time",
+    "make_file_reader",
     "make_file_search",
     "make_notes_tools",
 ]
@@ -32,7 +33,7 @@ def default_registry(
     """Return a registry holding every built-in tool.
 
     Args:
-        sandbox: The only directory ``search_files`` may read.
+        sandbox: The only directory ``search_files`` and ``read_file`` may read.
         notes_path: Optional JSON file for persisting notes between runs.
         clock: Optional time source for ``current_time``.
     """
@@ -41,6 +42,7 @@ def default_registry(
             calculator,
             make_current_time(clock),
             make_file_search(sandbox),
+            make_file_reader(sandbox),
             *make_notes_tools(NotesStore(notes_path)),
         ]
     )

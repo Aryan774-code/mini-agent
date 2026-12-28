@@ -55,6 +55,32 @@ def test_window_never_starts_with_orphaned_tool_results() -> None:
     assert answered == requested
 
 
+def test_window_always_includes_the_latest_exchange() -> None:
+    memory = ConversationMemory(max_messages=2)
+    memory.add(Message("user", "task"))
+    _turn(memory, 1)
+    _turn(memory, 2)
+    window = memory.window()
+    # Three messages: dropping the exchange would hide the result from the model.
+    assert [m.role for m in window.messages] == ["user", "assistant", "tool"]
+    assert window.messages[2].tool_results[0].content == "result 2"
+
+
+def test_window_keeps_the_current_task_when_memory_is_reused() -> None:
+    memory = ConversationMemory(max_messages=5)
+    memory.add(Message("user", "first task"))
+    memory.add(Message("assistant", "first answer"))
+    memory.add(Message("user", "second task"))
+    for n in range(1, 5):
+        _turn(memory, n)
+
+    window = memory.window()
+    assert [m.content for m in window.messages if m.role == "user"] == ["first task", "second task"]
+    assert [m.role for m in window.messages[2:]] == ["assistant", "tool"]
+    assert window.messages[2].content == "step 4"
+    assert window.dropped == 7
+
+
 def test_clear_and_argument_validation() -> None:
     memory = ConversationMemory()
     memory.add(Message("user", "task"))

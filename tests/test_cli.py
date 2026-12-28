@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -74,6 +76,29 @@ def test_usage_errors_exit_two(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert "Sandbox directory does not exist" in capsys.readouterr().err
 
 
+def test_a_damaged_notes_file_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    notes = tmp_path / "notes.json"
+    notes.write_text('{"a": 1}', encoding="utf-8")
+    assert main(["tools", "--sandbox", SANDBOX, "--notes", str(notes)]) == 2
+    assert "is not a valid notes file" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("extra", [[], ["--json"]])
+def test_output_survives_a_console_that_cannot_print_everything(
+    monkeypatch: pytest.MonkeyPatch, extra: list[str]
+) -> None:
+    raw = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    script = str(EXAMPLES / "demo.json")
+    assert main(["run", "a → b", "--script", script, "--sandbox", SANDBOX, *extra]) == 0
+    sys.stdout.flush()
+    text = raw.getvalue().decode("cp1252")
+    if extra:
+        assert json.loads(text)[0]["task"] == "a → b"
+    else:
+        assert text.startswith("Task: a \\u2192 b")
+
+
 def test_anthropic_model_without_a_key_exits_two(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -91,6 +116,7 @@ def test_tools_command_prints_schemas(capsys: pytest.CaptureFixture[str]) -> Non
         "calculator",
         "current_time",
         "list_notes",
+        "read_file",
         "search_files",
         "search_notes",
     ]

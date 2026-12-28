@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-EventKind = Literal["task", "model", "tool_call", "tool_result", "error", "finish"]
+EventKind = Literal["task", "model", "tool_call", "approval", "tool_result", "error", "finish"]
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,10 @@ class Trace:
             elif event.kind == "tool_call":
                 arguments = json.dumps(data["arguments"], ensure_ascii=False)
                 lines.append(f"  call:   {data['name']}({arguments})")
+            elif event.kind == "approval":
+                verdict = "approved" if data["approved"] else "denied"
+                reason = f" ({data['reason']})" if data["reason"] else ""
+                lines.append(f"  approval: {verdict}{reason}")
             elif event.kind == "tool_result":
                 label = "error: " if data["is_error"] else "result:"
                 body = str(data["content"]).replace("\n", "\n          ")

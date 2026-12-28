@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from typing import Annotated, Any, Literal, Optional
 
 import pytest
@@ -138,6 +140,61 @@ def test_validate_accepts_ints_where_numbers_are_expected() -> None:
         validate("3", {"type": "number"})
 
 
+def test_literals_do_not_confuse_true_with_one() -> None:
+    @tool
+    def level(value: Literal[1, "auto"]) -> str:
+        """Set a level."""
+        return repr(value)
+
+    assert level.invoke({"value": 1}) == "1"
+    with pytest.raises(ToolError, match="must be one of"):
+        level.invoke({"value": True})
+
+
+def test_tuples_are_validated_by_position_and_passed_as_tuples() -> None:
+    @tool
+    def span(pair: tuple[int, str], rest: tuple[int, ...] = ()) -> str:
+        """Take tuples."""
+        return repr((pair, rest))
+
+    assert span.parameters["properties"]["pair"] == {
+        "type": "array",
+        "prefixItems": [{"type": "integer"}, {"type": "string"}],
+        "minItems": 2,
+        "maxItems": 2,
+    }
+    assert span.invoke({"pair": [1, "a"], "rest": [2, 3]}) == "((1, 'a'), (2, 3))"
+    with pytest.raises(ToolError, match=r"arguments.pair\[1\]: expected string, got int"):
+        span.invoke({"pair": [1, 2]})
+    with pytest.raises(ToolError, match=r"arguments.pair: expected 2 item\(s\), got 3"):
+        span.invoke({"pair": [1, "a", "b"]})
+
+
+def test_functions_the_loop_cannot_call_are_rejected_at_decoration_time() -> None:
+    def positional(a: int, /) -> int:
+        return a
+
+    async def coroutine() -> str:
+        return "never awaited"
+
+    with pytest.raises(TypeError, match="positional-only"):
+        tool(positional)
+    with pytest.raises(TypeError, match="async"):
+        tool(coroutine)
+
+
+def test_defaults_without_a_json_form_are_left_out_of_the_schema() -> None:
+    @tool
+    def odd(marker: Any = object(), limit: float = float("inf"), sizes: tuple[int, ...] = (1, 2)) -> str:
+        """Has unusual defaults."""
+        return "ok"
+
+    properties = json.loads(json.dumps(odd.to_schema()))["input_schema"]["properties"]
+    assert "default" not in properties["marker"] and "default" not in properties["limit"]
+    assert properties["sizes"]["default"] == [1, 2]
+    assert odd.parameters["required"] == []
+
+
 def test_non_string_results_are_json_encoded() -> None:
     @tool
     def stats() -> dict[str, int]:
@@ -189,6 +246,44 @@ def test_execute_returns_results_and_never_raises() -> None:
 
     crashed = registry.execute(ToolCall("c4", "explode", {}))
     assert crashed.is_error and "RuntimeError: kaboom" in crashed.content
+
+
+def test_results_that_are_not_json_are_still_reported_as_success() -> None:
+    @tool
+    def tuple_keys() -> dict[tuple[int, int], str]:
+        """Return a dict JSON cannot represent."""
+        return {(1, 2): "x"}
+
+    @tool
+    def circular() -> list[Any]:
+        """Return a list containing itself."""
+        items: list[Any] = [1]
+        items.append(items)
+        return items
+
+    registry = ToolRegistry([tuple_keys, circular])
+    result = registry.execute(ToolCall("c1", "tuple_keys", {}))
+    assert (result.content, result.is_error) == ("{(1, 2): 'x'}", False)
+    result = registry.execute(ToolCall("c2", "circular", {}))
+    assert (result.content, result.is_error) == ("[1, [...]]", False)
+
+
+def test_sys_exit_and_empty_errors_in_a_tool_become_error_results() -> None:
+    @tool
+    def quits() -> str:
+        """Call sys.exit, as wrapped command-line code often does."""
+        sys.exit(3)
+
+    @tool
+    def silent() -> str:
+        """Fail without saying why."""
+        raise ToolError("")
+
+    registry = ToolRegistry([quits, silent])
+    result = registry.execute(ToolCall("c1", "quits", {}))
+    assert (result.content, result.is_error) == ("quits failed: SystemExit: 3", True)
+    result = registry.execute(ToolCall("c2", "silent", {}))
+    assert (result.content, result.is_error) == ("silent failed", True)
 
 
 def test_execute_truncates_long_output() -> None:
