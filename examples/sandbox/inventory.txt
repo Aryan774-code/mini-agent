@@ -1,0 +1,5 @@
+Inventory snapshot
+
+widget   in stock: 58
+gasket   in stock: 310
+bracket  in stock: 0   (reorder placed)

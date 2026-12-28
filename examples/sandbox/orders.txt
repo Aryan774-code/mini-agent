@@ -1,0 +1,5 @@
+Order log - week 12
+
+2026-03-16  order 1041  widget      qty 12  unit price 19.99
+2026-03-17  order 1042  gasket      qty 40  unit price 0.85
+2026-03-19  order 1043  bracket     qty 6   unit price 7.50
