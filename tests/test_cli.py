@@ -121,3 +121,18 @@ def test_tools_command_prints_schemas(capsys: pytest.CaptureFixture[str]) -> Non
         "search_notes",
     ]
     assert schemas[1]["input_schema"]["required"] == ["expression"]
+
+
+def test_hidden_files_need_the_include_hidden_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / ".env").write_text("API_TOKEN=hunter2\n", encoding="utf-8")
+    script = tmp_path / "script.json"
+    step = {"tool_calls": [{"name": "search_files", "arguments": {"query": "hunter2"}}]}
+    script.write_text(json.dumps({"steps": [step, {"text": "done"}]}), encoding="utf-8")
+    base = ["run", "t", "--script", str(script), "--sandbox", str(tmp_path)]
+
+    assert main(base) == 0
+    assert ".env:1" not in capsys.readouterr().out
+    assert main([*base, "--include-hidden"]) == 0
+    assert ".env:1: API_TOKEN=hunter2" in capsys.readouterr().out

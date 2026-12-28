@@ -310,8 +310,52 @@ def test_bundled_demo_script_runs_end_to_end() -> None:
     assert "comes to 239.88" in result.output
     results = [e.data["content"] for e in result.trace.of_kind("tool_result")]
     assert results == [
-        "inventory.txt:3: widget   in stock: 58\n"
-        "orders.txt:3: 2026-03-16  order 1041  widget      qty 12  unit price 19.99",
+        (
+            "inventory.txt:3: widget   in stock: 58\n"
+            "orders.txt:3: 2026-03-16  order 1041  widget      qty 12  unit price 19.99"
+        ),
         "239.88",
         "Saved note 1.",
     ]
+
+
+# --- tool calls are never dropped silently ---
+
+
+class _OneTurn:
+    def __init__(self, *responses: ModelResponse) -> None:
+        self._responses = list(responses)
+
+    def generate(self, request: ModelRequest) -> ModelResponse:
+        return self._responses.pop(0)
+
+
+def test_tool_calls_with_the_default_stop_reason_are_run() -> None:
+    call = ToolCall("c1", "add", {"a": 2, "b": 3})
+    model = _OneTurn(ModelResponse(tool_calls=(call,)), ModelResponse(text="done"))
+    result = Agent(model, ToolRegistry([add])).run("add")
+
+    assert result.ok
+    assert [e.data["content"] for e in result.trace.of_kind("tool_result")] == ["5"]
+
+
+def test_default_stop_reason_without_tool_calls_is_end_turn() -> None:
+    assert ModelResponse(text="hi").stop_reason == "end_turn"
+    assert ModelResponse(tool_calls=(ToolCall("1", "add", {}),)).stop_reason == "tool_use"
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "stopped"),
+    [("end_turn", "tool_calls_not_run"), ("stop_sequence", "tool_calls_not_run"), ("max_tokens", "max_tokens")],
+)
+def test_tool_calls_on_a_finished_turn_do_not_report_completed(stop_reason: str, stopped: str) -> None:
+    call = ToolCall("c1", "add", {"a": 2, "b": 3})
+    model = _OneTurn(ModelResponse(text="bye", tool_calls=(call,), stop_reason=stop_reason))
+    result = Agent(model, ToolRegistry([add])).run("add")
+
+    assert not result.ok
+    assert result.stopped == stopped
+    assert result.trace.of_kind("tool_result") == []
+    [error] = result.trace.of_kind("error")
+    assert "1 tool call(s) not run" in error.data["message"] and "add" in error.data["message"]
+    assert result.error == error.data["message"]

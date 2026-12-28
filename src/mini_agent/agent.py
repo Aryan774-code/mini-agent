@@ -11,14 +11,17 @@ One run is a loop of at most ``max_steps`` iterations:
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from .approval import Approver
+from .approval import Approver, Decision
 from .memory import ConversationMemory
 from .models.base import Model
 from .tools import ToolRegistry
-from .trace import Trace
-from .types import Message, ModelRequest
+from .trace import Trace, TraceEvent
+from .types import Message, ModelRequest, ToolCall, ToolResult
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a careful assistant that can call tools. Use a tool when it helps, "
@@ -33,8 +36,9 @@ class AgentResult:
     """The outcome of one :meth:`Agent.run` call.
 
     ``stopped`` is ``"completed"`` on success. Otherwise it says why the run
-    ended early: ``"max_steps"``, ``"model_error"``, or the model's own stop
-    reason (for example ``"max_tokens"`` or ``"refusal"``).
+    ended early: ``"max_steps"``, ``"model_error"``, ``"tool_calls_not_run"``
+    (the model asked for tools on a turn it also declared finished), or the
+    model's own stop reason (for example ``"max_tokens"`` or ``"refusal"``).
     """
 
     output: str
@@ -61,6 +65,14 @@ class Agent:
         memory: Conversation store; pass one in to continue an earlier conversation.
         approver: Asked before each call to a tool marked ``requires_approval``.
             Without one, those calls are denied.
+        on_event: Called with every :class:`~mini_agent.trace.TraceEvent` as it
+            happens, for showing progress while the run is still going.
+        parallel_tools: How many tool calls of one model turn may run at the
+            same time. The default, 1, runs them one after another. With a
+            higher number, calls that need no approval run in a thread pool,
+            so those tools must be safe to call from several threads. Calls
+            that need approval are still asked about and run one at a time.
+            Results always go back to the model in call order.
     """
 
     def __init__(
@@ -72,19 +84,25 @@ class Agent:
         max_steps: int = 8,
         memory: ConversationMemory | None = None,
         approver: Approver | None = None,
+        on_event: Callable[[TraceEvent], None] | None = None,
+        parallel_tools: int = 1,
     ) -> None:
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1")
+        if parallel_tools < 1:
+            raise ValueError("parallel_tools must be at least 1")
         self.model = model
         self.registry = registry if registry is not None else ToolRegistry()
         self.system = system
         self.max_steps = max_steps
         self.memory = memory if memory is not None else ConversationMemory()
         self.approver = approver
+        self.on_event = on_event
+        self.parallel_tools = parallel_tools
 
     def run(self, task: str) -> AgentResult:
         """Work on ``task`` until the model finishes or a limit is reached."""
-        trace = Trace()
+        trace = Trace(on_event=self.on_event)
         usage: dict[str, int] = {}
         trace.add(0, "task", task=task)
         self.memory.add(Message("user", task))
@@ -102,12 +120,14 @@ class Agent:
                 tools=self.registry.tools(),
                 history_truncated=window.truncated,
             )
+            started = time.perf_counter()
             try:
                 response = self.model.generate(request)
             except Exception as exc:  # any model failure ends the run cleanly
                 message = f"{type(exc).__name__}: {exc}"
                 trace.add(step, "error", message=message)
                 return finish("model_error", step, message)
+            model_seconds = time.perf_counter() - started
 
             for key, value in response.usage.items():
                 usage[key] = usage.get(key, 0) + int(value)
@@ -119,6 +139,7 @@ class Agent:
                 tool_calls=[call.name for call in response.tool_calls],
                 stop_reason=response.stop_reason,
                 dropped=window.dropped,
+                duration=model_seconds,
             )
 
             if response.stop_reason != "tool_use":
@@ -132,37 +153,26 @@ class Agent:
                         raw=None if response.tool_calls else response.raw,
                     )
                 )
-                stopped = "completed" if response.stop_reason in _NORMAL_STOPS else response.stop_reason
-                return finish(stopped, step)
+                finished = response.stop_reason in _NORMAL_STOPS
+                if not response.tool_calls:
+                    return finish("completed" if finished else response.stop_reason, step)
+                # Never drop tool calls silently: say so in the trace, and do not
+                # report the run as completed when work the model asked for was
+                # not done.
+                names = ", ".join(call.name for call in response.tool_calls)
+                message = (
+                    f"{len(response.tool_calls)} tool call(s) not run because the turn "
+                    f"stopped with {response.stop_reason!r} instead of 'tool_use': {names}"
+                )
+                trace.add(step, "error", message=message)
+                return finish("tool_calls_not_run" if finished else response.stop_reason, step, message)
 
             if not response.tool_calls:
                 message = "Model stopped for tool use but requested no tools"
                 trace.add(step, "error", message=message)
                 return finish("model_error", step, message)
 
-            results = []
-            for call in response.tool_calls:
-                trace.add(step, "tool_call", id=call.id, name=call.name, arguments=call.arguments)
-                decision = self.registry.review(call, self.approver)
-                if decision is not None:
-                    trace.add(
-                        step,
-                        "approval",
-                        id=call.id,
-                        name=call.name,
-                        approved=decision.approved,
-                        reason=decision.reason,
-                    )
-                result = self.registry.execute(call, decision)
-                trace.add(
-                    step,
-                    "tool_result",
-                    id=call.id,
-                    name=call.name,
-                    content=result.content,
-                    is_error=result.is_error,
-                )
-                results.append(result)
+            results = self._run_tools(step, response.tool_calls, trace)
             # The turn is stored together with its results, so an interrupt while a
             # tool runs cannot leave an unanswered call in memory. All results go
             # back in a single message, in call order.
@@ -172,3 +182,76 @@ class Agent:
             self.memory.add(Message("tool", tool_results=tuple(results)))
 
         return finish("max_steps", self.max_steps)
+
+    # -- tool execution ----------------------------------------------------------
+
+    def _timed(self, call: ToolCall, decision: Decision | None = None) -> tuple[ToolResult, float]:
+        started = time.perf_counter()
+        result = self.registry.execute(call, decision)
+        return result, time.perf_counter() - started
+
+    def _review(self, step: int, call: ToolCall, trace: Trace) -> Decision | None:
+        decision = self.registry.review(call, self.approver)
+        if decision is not None:
+            trace.add(
+                step,
+                "approval",
+                id=call.id,
+                name=call.name,
+                approved=decision.approved,
+                reason=decision.reason,
+            )
+        return decision
+
+    @staticmethod
+    def _record(step: int, trace: Trace, result: ToolResult, seconds: float) -> None:
+        trace.add(
+            step,
+            "tool_result",
+            id=result.call_id,
+            name=result.name,
+            content=result.content,
+            is_error=result.is_error,
+            duration=seconds,
+        )
+
+    def _run_tools(self, step: int, calls: tuple[ToolCall, ...], trace: Trace) -> list[ToolResult]:
+        """Execute the calls of one model turn and return their results in call order."""
+        free = [call for call in calls if not self.registry.needs_approval(call)]
+        if self.parallel_tools == 1 or len(free) < 2:
+            results = []
+            for call in calls:
+                trace.add(step, "tool_call", id=call.id, name=call.name, arguments=call.arguments)
+                result, seconds = self._timed(call, self._review(step, call, trace))
+                self._record(step, trace, result, seconds)
+                results.append(result)
+            return results
+
+        # Calls that need no approval start in the pool straight away. Calls
+        # that do are asked about and run here, one at a time, meanwhile. The
+        # trace is only written from this thread: first every call, then every
+        # result, both in call order.
+        outcomes: dict[int, tuple[ToolResult, float]] = {}
+        pending: dict[int, Future[tuple[ToolResult, float]]] = {}
+        pool = ThreadPoolExecutor(
+            max_workers=min(self.parallel_tools, len(free)), thread_name_prefix="mini-agent-tool"
+        )
+        try:
+            for index, call in enumerate(calls):
+                trace.add(step, "tool_call", id=call.id, name=call.name, arguments=call.arguments)
+                if not self.registry.needs_approval(call):
+                    pending[index] = pool.submit(self._timed, call)
+            for index, call in enumerate(calls):
+                if index not in pending:
+                    outcomes[index] = self._timed(call, self._review(step, call, trace))
+            for index, future in pending.items():
+                outcomes[index] = future.result()
+        finally:
+            # After an interrupt, do not wait for tools that are still running.
+            pool.shutdown(wait=len(outcomes) == len(calls), cancel_futures=True)
+        results = []
+        for index in range(len(calls)):
+            result, seconds = outcomes[index]
+            self._record(step, trace, result, seconds)
+            results.append(result)
+        return results

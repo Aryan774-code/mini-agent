@@ -66,12 +66,18 @@ class ModelResponse:
     """One model turn: text, tool calls, or both.
 
     ``stop_reason`` is ``"tool_use"`` when the model wants its tool calls run
-    and ``"end_turn"`` when it has finished. Any other value (for example
-    ``"max_tokens"`` or ``"refusal"``) ends the run without executing tools.
+    and ``"end_turn"`` when it has finished. Leave it out and it is worked out
+    from the turn: ``"tool_use"`` if there are tool calls, ``"end_turn"`` if
+    not. Any other value (for example ``"max_tokens"`` or ``"refusal"``) ends
+    the run without executing tools.
     """
 
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
-    stop_reason: str = "end_turn"
+    stop_reason: str = ""
     usage: dict[str, int] = field(default_factory=dict)
     raw: Any = field(default=None, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.stop_reason:
+            object.__setattr__(self, "stop_reason", "tool_use" if self.tool_calls else "end_turn")
