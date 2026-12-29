@@ -164,7 +164,8 @@ class Trace:
 
     def write_jsonl(self, path: str | Path) -> None:
         """Write :meth:`to_jsonl` to ``path``, replacing the file."""
-        Path(path).write_text(self.to_jsonl(), encoding="utf-8")
+        # newline="\n": the same bytes on every platform, as --trace-out writes them.
+        Path(path).write_text(self.to_jsonl(), encoding="utf-8", newline="\n")
 
     def render(self) -> str:
         """Return a human-readable transcript of the run."""

@@ -1,0 +1,76 @@
+{
+  "description": "The optional extract_invoice tool runs an invoice-extractor stand-in on a file in the allowed folder, once the approval policy allows it. A path outside the folder is refused, and a file the extractor cannot read comes back as an error.",
+  "covers": [
+    "extract_invoice",
+    "contrib_tool",
+    "approval_policy_allow"
+  ],
+  "task": "What is the total of invoice acme-1041?",
+  "options": [
+    "--invoice-dir",
+    "{fakes}/invoices",
+    "--invoice-program",
+    "[\"{python}\", \"{fakes}/fake_invoice_extract.py\"]",
+    "--approve",
+    "allow"
+  ],
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "extract_invoice",
+          "arguments": {
+            "path": "acme-1041.txt"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "extract_invoice",
+          "arguments": {
+            "path": "../fake_invoice_extract.py"
+          }
+        },
+        {
+          "name": "extract_invoice",
+          "arguments": {
+            "path": "readme.txt"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Invoice INV-1041 comes to 239.88 USD."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 3,
+    "output": "Invoice INV-1041 comes to 239.88 USD.",
+    "tool_results": [
+      {
+        "name": "extract_invoice",
+        "is_error": false,
+        "content": "{\"invoice\": {\"source\": \"acme-1041.txt\", \"document_type\": \"invoice\", \"invoice_number\": \"INV-1041\", \"invoice_date\": \"2026-03-16\", \"vendor\": \"ACME Fasteners Ltd.\", \"customer\": \"Brightleaf Office Supplies Ltd.\", \"currency\": \"USD\", \"total\": 239.88, \"warnings\": []}, \"messages\": [\"1 invoice(s) processed, 0 with warnings\"]}"
+      },
+      {
+        "name": "extract_invoice",
+        "is_error": true,
+        "content": "Cannot read '../fake_invoice_extract.py': path must be a relative path inside the allowed folder, without '..'"
+      },
+      {
+        "name": "extract_invoice",
+        "is_error": true,
+        "content": "No invoice could be extracted from 'readme.txt' (exit code 3): [{\"source\": \"readme.txt\", \"reason\": \"no invoice number was found\"}]"
+      }
+    ],
+    "approvals": [
+      true,
+      true,
+      true
+    ]
+  }
+}

@@ -139,7 +139,7 @@ def test_the_readme_links_to_every_document_and_stays_short() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for name in (
         "docs/tutorial.md", "docs/reference.md", "docs/troubleshooting.md",
-        "SECURITY.md", "CONTRIBUTING.md",
+        "docs/integration.md", "SECURITY.md", "CONTRIBUTING.md",
     ):  # fmt: skip
         assert f"]({name}" in readme and (ROOT / name).is_file(), name
     assert len(readme.splitlines()) <= 300
@@ -147,7 +147,7 @@ def test_the_readme_links_to_every_document_and_stays_short() -> None:
 
 
 def test_relative_links_in_the_documents_point_at_real_files() -> None:
-    pages = [*PAGES, "docs/troubleshooting.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md"]
+    pages = [*PAGES, "docs/integration.md", "docs/troubleshooting.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md"]
     for page in pages:
         text = (ROOT / page).read_text(encoding="utf-8")
         for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text):

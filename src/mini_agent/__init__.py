@@ -2,14 +2,16 @@
 
 from .agent import Agent, AgentResult
 from .approval import Approver, Decision
+from .integration import SCHEMA_VERSION, result_to_dict, run_task
 from .memory import ConversationMemory
 from .tools import Tool, ToolError, ToolRegistry, tool
 from .trace import Trace, TraceEvent
 from .types import Message, ModelRequest, ModelResponse, ToolCall, ToolResult
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
+    "SCHEMA_VERSION",
     "Agent",
     "AgentResult",
     "Approver",
@@ -25,5 +27,7 @@ __all__ = [
     "ToolResult",
     "Trace",
     "TraceEvent",
+    "result_to_dict",
+    "run_task",
     "tool",
 ]

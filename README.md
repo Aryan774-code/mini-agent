@@ -41,12 +41,14 @@ for a production agent runtime.
 | `tools.py` | `@tool` decorator, JSON Schema from type hints, argument validation and conversion, `ToolRegistry` |
 | `approval.py` | `Decision`, and the fail-closed rule for tools that need approval |
 | `agent.py` | The loop, `max_steps`, error handling, `AgentResult` |
+| `integration.py` | `run_task` and `result_to_dict`: one run as one JSON-ready dict, for other programs |
 | `memory.py` | `ConversationMemory` and its truncation policy |
 | `trace.py` | `Trace`: every step as data with a timestamp, rendered as text, JSON or JSON Lines |
 | `models/base.py` | The `Model` protocol (one method: `generate`) |
 | `models/scripted.py` | `ScriptedModel`: replays a JSON script |
 | `models/anthropic.py` | `AnthropicModel`: adapter for the Messages API tool-use format (optional extra) |
 | `builtins/` | `calculator`, `search_files`, `read_file`, `current_time`, `add_note` / `list_notes` / `search_notes` |
+| `contrib/` | Optional, off by default: `search_documents` and `extract_invoice`, which run the separate docuquery and invoice-extractor programs |
 | `cli.py`, `__main__.py` | `mini-agent run` and `mini-agent tools`; also `python -m mini_agent` |
 
 How each piece behaves, and why, is written up in
@@ -66,7 +68,7 @@ source archive attached. Download the wheel and install the file:
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
-pip install mini_agent-0.3.0-py3-none-any.whl
+pip install mini_agent-0.4.0-py3-none-any.whl
 ```
 
 **Do not `pip install mini-agent` by name.** This project is not published on PyPI, so
@@ -131,6 +133,16 @@ executed, and the `result:` lines are their real output. `{{last_result}}` and
 `{{result:N}}` in a script are filled in from those results, which is how the
 note and the final answer contain `239.88`.
 
+### From another program
+
+With `--json`, `mini-agent run` prints one JSON object and nothing else on standard output:
+`answer`, `stop_reason`, `steps`, `tool_calls`, `usage`, `error`, the `trace` and a
+`schema_version`. It never asks a question: calls that need approval are denied unless
+you pass `--approve allow`. `from mini_agent import run_task` returns the same object.
+[docs/integration.md](docs/integration.md) has the fields, the exit codes, sending Claude
+requests through a gateway (`--base-url` or `ANTHROPIC_BASE_URL`), and the two optional
+tools that run docuquery and invoice-extractor.
+
 [docs/tutorial.md](docs/tutorial.md) carries on from here: failures fed back to the
 model, approving tool calls, saving the trace to a file, and writing a tool of your own.
 Every option and exit code is listed in [docs/reference.md](docs/reference.md).
@@ -172,27 +184,29 @@ the model's own stop reason (for example `max_tokens` or `refusal`).
 Parallel tool calls, dataclass parameters, approvers, the `on_event` hook and the
 Anthropic adapter are shown in [docs/reference.md](docs/reference.md#library). The
 adapter has not been run against the live API; it is covered only by tests that use a
-stub client.
+stub client or a stub server on `127.0.0.1`.
 
 ## How well it works
 
-The repository has 17 scripted end-to-end scenarios in `examples/scenarios/`. Each is run
+The repository has 20 scripted end-to-end scenarios in `examples/scenarios/`. Each is run
 through the real command line with the real built-in tools, and its exit code, final
 answer, every tool result and every approval decision are compared with what the file
 says must happen. Together they cover all seven built-in tools, a denied and a granted
 approval, tool errors fed back to the model, an unknown tool, invalid arguments, sandbox
-refusals, the step limit, a failing model, the memory window and parallel calls.
+refusals, the step limit, a failing model, the memory window and parallel calls. Three
+cover the optional `search_documents` and `extract_invoice` tools with stand-in programs
+(`examples/scenarios/fakes/`) in place of docuquery and invoice-extractor, so they show
+how mini-agent starts a program and reads its output, not that the real ones work with it.
 
 ```bash
 python examples/scenarios/run_scenarios.py
 ```
 
-**17 of 17 scenarios pass** (Python 3.11, 3.12 and 3.14 on Linux; the test suite runs
+**20 of 20 scenarios pass** (Python 3.11, 3.12 and 3.14 on Linux; the test suite runs
 them on every CI leg). Read that number for what it is: the scenarios are synthetic, and
 were written alongside the tool by the same author, so they show that the runtime does
-what it is documented to do, not how a real model would fare with it. They also passed
-unchanged against version 0.2.0: no bug was found through them, and nothing was tuned to
-make them pass.
+what it is documented to do, not how a real model would fare with it. No bug has been
+found through them, and nothing was tuned to make them pass.
 
 Separately, property-based tests (`tests/test_properties.py`, using `hypothesis`) check
 rules over generated inputs: the calculator against Python's own arithmetic, schema
@@ -206,6 +220,7 @@ control-character escaping. They found one bug, which is fixed and listed in the
 |---|---|
 | [docs/tutorial.md](docs/tutorial.md) | A five-minute walk-through using only the bundled files |
 | [docs/reference.md](docs/reference.md) | Every command, option, setting and exit code; the script and trace formats; the library |
+| [docs/integration.md](docs/integration.md) | Running it from another program: the JSON it prints, exit codes, the Python entry point, a gateway as the Claude address, the optional tools |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | The errors a new user is most likely to hit |
 | [SECURITY.md](SECURITY.md) | How to report a problem, and what the tool does and does not protect against |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Set-up, the checks to run, and the rule that every fix needs a test |
@@ -218,7 +233,8 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-The suite is fully offline: no test makes a network call or needs an API key. The
+The suite is fully offline: nothing leaves the machine and no test needs an API key. The
+Claude adapter is tested against stubs only, one a server on `127.0.0.1` for the real SDK. The
 examples in this README and in `docs/` are run as tests, so they cannot drift from what
 the code does. Tests that need symlinks are skipped where the operating system does not
 allow creating them, which is common on Windows.
@@ -226,12 +242,23 @@ allow creating them, which is common on Windows.
 The same checks run in GitHub Actions (`.github/workflows/tests.yml`) on every pull
 request and every push to `main`; [CONTRIBUTING.md](CONTRIBUTING.md) lists them.
 
+## Stability
+
+mini-agent stays at 0.x, and its Python API may change between minor versions. Fixed
+within the 0.4.x releases is the contract in [docs/integration.md](docs/integration.md):
+the JSON printed by `mini-agent run --json` and `mini-agent tools --json` (fields may be
+added, none removed or redefined) and the exit codes. Everything else may change: the
+text output, the wording of messages, and what the optional tools hand to the model.
+
 ## Limitations
 
 - **The scripted model does not reason.** It replays text and tool calls from a
   file. It demonstrates the runtime, not intelligence.
 - **The Anthropic adapter is untested against the real API**, and the symlink
   protection for file access is untested on Windows, as described above.
+- **The base URL setting and the optional tools are untested against the real thing**:
+  only against a stub server on `127.0.0.1` and stand-in programs. The API key is sent
+  to whatever address is set, and `--approve allow` approves every gated call.
 - **Synchronous, and sequential unless you opt in.** One model call at a time. Tool
   calls within a turn run one after another unless `parallel_tools` is set, and then
   they run in threads, not processes: a tool that is not thread-safe, or that holds

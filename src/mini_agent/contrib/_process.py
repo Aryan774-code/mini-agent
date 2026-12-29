@@ -1,0 +1,189 @@
+"""Starting another program safely: argument lists, a timeout and an output cap."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import threading
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from io import BufferedReader
+from pathlib import Path
+
+from ..tools import ToolError
+
+#: Never handed to a program a tool starts: these tools need no API access.
+SECRET_VARIABLES = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
+#: How much of a failed program's error output is shown to the model.
+MAX_ERROR_CHARS = 500
+_WINDOWS = os.name == "nt"
+_BATCH_SUFFIXES = (".bat", ".cmd")
+
+
+@dataclass(frozen=True)
+class ProgramOutput:
+    """What a finished program printed, decoded as UTF-8."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+    def error_text(self) -> str:
+        """The end of the error output on one line, for an error message."""
+        text = " ".join(self.stderr.split())
+        return text[-MAX_ERROR_CHARS:]
+
+
+def find_program(program: str | Sequence[str], *, install_hint: str = "") -> list[str]:
+    """Return the start of the command line for ``program``, with its full path.
+
+    Args:
+        program: A program name looked up on ``PATH``, a path to a program, or
+            a list whose first item is one of those and whose other items are
+            arguments that always come first (``[sys.executable, "-m", "docuquery"]``).
+        install_hint: Added to the error when the program is missing.
+
+    Raises:
+        ToolError: if the program is not found, or (on Windows) is a batch
+            file. A batch file is run by ``cmd.exe``, which would re-read the
+            arguments as commands, so it is refused.
+    """
+    parts = [program] if isinstance(program, str) else [str(item) for item in program]
+    if not parts or not parts[0].strip():
+        raise ToolError("no program is configured")
+    found = shutil.which(parts[0])
+    if found is None:
+        hint = f" {install_hint}" if install_hint else ""
+        raise ToolError(f"The program {parts[0]!r} was not found on PATH.{hint}")
+    if _WINDOWS and found.lower().endswith(_BATCH_SUFFIXES):
+        raise ToolError(
+            f"The program {parts[0]!r} is a batch file, which cannot be given arguments safely. "
+            "Configure the real program instead, for example a Python interpreter with '-m'."
+        )
+    return [found, *parts[1:]]
+
+
+def find_first_program(candidates: Sequence[str], *, install_hint: str = "") -> list[str]:
+    """Like :func:`find_program` for the first of several names that exists."""
+    for name in candidates:
+        if shutil.which(name) is not None:
+            return find_program(name, install_hint=install_hint)
+    names = " or ".join(repr(name) for name in candidates)
+    hint = f" {install_hint}" if install_hint else ""
+    raise ToolError(f"The program {names} was not found on PATH.{hint}")
+
+
+def child_environment() -> dict[str, str]:
+    """The environment for a started program: ours, without API credentials."""
+    return {key: value for key, value in os.environ.items() if key.upper() not in SECRET_VARIABLES}
+
+
+def _pump(
+    stream: BufferedReader, sink: bytearray, limit: int, overflow: threading.Event, drain: bool
+) -> None:
+    """Copy ``stream`` into ``sink`` up to ``limit`` bytes; flag anything beyond it.
+
+    With ``drain``, what comes after the limit is read and thrown away, so the
+    program is never left waiting for someone to read it.
+    """
+    try:
+        while True:
+            chunk = stream.read1(65536)
+            if not chunk:
+                return
+            room = limit - len(sink)
+            if room > 0:
+                sink.extend(chunk[:room])
+            if len(chunk) > room:
+                overflow.set()
+                if not drain:
+                    return
+    except (OSError, ValueError):  # the pipe was closed under us after a kill
+        return
+
+
+def run_program(
+    command: Sequence[str],
+    *,
+    cwd: str | Path | None = None,
+    timeout: float = 30.0,
+    max_output_bytes: int = 200_000,
+) -> ProgramOutput:
+    """Run ``command`` (an argument list, never a shell string) and return its output.
+
+    The program gets no standard input and no API credentials. It is killed
+    when it runs longer than ``timeout`` seconds or prints more than
+    ``max_output_bytes`` on standard output.
+
+    Raises:
+        ToolError: if the program cannot be started, times out or prints too much.
+    """
+    name = Path(command[0]).name
+    try:
+        process = subprocess.Popen(  # an argument list, never a shell string
+            list(command),
+            cwd=None if cwd is None else str(cwd),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=child_environment(),
+        )
+    except OSError as exc:
+        raise ToolError(f"{name} could not be started: {exc.strerror or type(exc).__name__}") from exc
+    except ValueError as exc:  # a null byte in an argument
+        raise ToolError(f"{name} could not be started: an argument is not usable") from exc
+
+    stdout, stderr = process.stdout, process.stderr
+    if not isinstance(stdout, BufferedReader) or not isinstance(stderr, BufferedReader):
+        process.kill()  # cannot happen: both were requested as pipes
+        raise ToolError(f"{name} could not be started: no output pipes")
+    out, err = bytearray(), bytearray()
+    too_much, ignored = threading.Event(), threading.Event()
+    readers = [
+        threading.Thread(target=_pump, args=(stdout, out, max_output_bytes, too_much, False), daemon=True),
+        threading.Thread(target=_pump, args=(stderr, err, 20_000, ignored, True), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+
+    timed_out = False
+    try:
+        # Poll, so that a program printing without end is stopped at the cap
+        # and not only when the timeout is reached.
+        deadline = time.monotonic() + timeout
+        while process.poll() is None and not too_much.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            try:
+                process.wait(min(0.02, remaining))
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        # Also reached on Ctrl-C: never leave the program running behind us.
+        if process.poll() is None:
+            process.kill()
+        try:
+            process.wait(5)
+        except subprocess.TimeoutExpired:
+            pass
+        for reader in readers:
+            reader.join(2)
+        # A reader is still busy only when something the program started has
+        # kept the pipe open; closing under it could block, so it is left alone.
+        if not any(reader.is_alive() for reader in readers):
+            stdout.close()
+            stderr.close()
+
+    if timed_out:
+        raise ToolError(f"{name} did not finish within {timeout:g} seconds and was stopped")
+    if too_much.is_set():
+        raise ToolError(f"{name} printed more than {max_output_bytes} bytes and was stopped")
+    return ProgramOutput(
+        process.returncode,
+        bytes(out).decode("utf-8", "replace"),
+        bytes(err).decode("utf-8", "replace"),
+    )

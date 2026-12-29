@@ -188,6 +188,6 @@ def test_cli_parallel_run_gives_the_same_results(capsys: pytest.CaptureFixture[s
 
 
     def results(text: str) -> list[Any]:
-        return [e["content"] for e in json.loads(text) if e["kind"] == "tool_result"]
+        return [e["content"] for e in json.loads(text)["trace"] if e["kind"] == "tool_result"]
 
     assert results(parallel) == results(sequential)

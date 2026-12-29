@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..types import Message, ModelRequest, ModelResponse, ToolCall
 from .base import ModelError
 
 DEFAULT_MODEL = "claude-sonnet-5-6"
 MODEL_ENV_VAR = "MINI_AGENT_MODEL"
+BASE_URL_ENV_VAR = "ANTHROPIC_BASE_URL"
 _THINKING_TYPES = frozenset({"thinking", "redacted_thinking"})
 
 
@@ -24,11 +26,44 @@ def _block_type(block: Any) -> str | None:
     return getattr(block, "type", None)
 
 
-def _build_client() -> Any:
+def resolve_base_url(base_url: str | None = None) -> str | None:
+    """Return the address requests go to, or ``None`` for the SDK's default.
+
+    ``base_url`` wins over ``$ANTHROPIC_BASE_URL``; an empty value counts as
+    not set. The address is where the API key is sent, so it is checked here
+    rather than left for the first request to fail on.
+
+    Raises:
+        ModelError: if the value is not an ``http://`` or ``https://`` address
+            with a host, or if it carries a user name or password.
+    """
+    value = (base_url or "").strip() or os.environ.get(BASE_URL_ENV_VAR, "").strip()
+    if not value:
+        return None
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        has_login = parts.username is not None or parts.password is not None
+        _ = parts.port  # raises ValueError for a port that is not a number
+    except ValueError:
+        host, has_login, parts = None, False, None
+    # The value itself is not echoed: a mistyped one may hold a credential.
+    if parts is None or parts.scheme not in ("http", "https") or not host:
+        raise ModelError(
+            "The base URL must be an http:// or https:// address with a host "
+            f"(check --base-url and {BASE_URL_ENV_VAR})."
+        )
+    if has_login:
+        raise ModelError("The base URL must not contain a user name or password.")
+    return value
+
+
+def _build_client(base_url: str | None = None) -> Any:
     """Create an SDK client from ``ANTHROPIC_API_KEY``, or fail with a clear error."""
     api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not api_key:
         raise ModelError("ANTHROPIC_API_KEY is not set; the anthropic model cannot be used.")
+    address = resolve_base_url(base_url)
     try:
         import anthropic
     except ImportError as exc:
@@ -36,8 +71,11 @@ def _build_client() -> Any:
             "The 'anthropic' package is not installed. "
             'Install it with: pip install "mini-agent[anthropic]"'
         ) from exc
-    # The key is passed explicitly so the client never picks up another credential.
-    return anthropic.Anthropic(api_key=api_key)
+    # The key is passed explicitly so the client never picks up another credential,
+    # and so is the address: the key goes there and nowhere else.
+    if address is None:
+        return anthropic.Anthropic(api_key=api_key)
+    return anthropic.Anthropic(api_key=api_key, base_url=address)
 
 
 def _translate_error(exc: Exception) -> ModelError:
@@ -69,6 +107,9 @@ class AnthropicModel:
         model: Model ID. Defaults to ``$MINI_AGENT_MODEL`` or ``claude-sonnet-5-6``.
         client: An object exposing ``messages.create``. Tests pass a stub; when
             omitted, a real SDK client is built from ``ANTHROPIC_API_KEY``.
+        base_url: Where to send requests instead of the SDK's default, for
+            example a local gateway. Defaults to ``$ANTHROPIC_BASE_URL``. The
+            API key is sent to this address. Ignored when ``client`` is given.
         max_tokens: Per-response output cap (thinking and text together).
         effort: Value for ``output_config.effort``; an empty string omits it.
     """
@@ -80,11 +121,12 @@ class AnthropicModel:
         client: Any | None = None,
         max_tokens: int = 16000,
         effort: str = "medium",
+        base_url: str | None = None,
     ) -> None:
         self.model = model or os.environ.get(MODEL_ENV_VAR, "").strip() or DEFAULT_MODEL
         self.max_tokens = max_tokens
         self.effort = effort
-        self._client = client if client is not None else _build_client()
+        self._client = client if client is not None else _build_client(base_url)
 
     # -- request ---------------------------------------------------------------
 

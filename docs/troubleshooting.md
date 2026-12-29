@@ -56,12 +56,34 @@ variable to your own key, or leave `--model` out to use the offline scripted mod
 **`error: The 'anthropic' package is not installed.`** Run
 `pip install -e ".[anthropic]"`.
 
+**`error: The base URL must be an http:// or https:// address with a host`.** Check
+`--base-url` and the `ANTHROPIC_BASE_URL` variable, which may have been set by another
+tool. It needs the scheme: `http://127.0.0.1:8080`, not `127.0.0.1:8080`.
+
+**The run ends with `model_error: ... rejected the credentials` when using a gateway.**
+The key in `ANTHROPIC_API_KEY` is what is sent to the address in `--base-url`, so it must
+be the key that gateway expects. Current `anthropic` SDK releases send it as
+`Authorization: Bearer`, older ones as `x-api-key`.
+
 ## During a run
 
 **Every call to a tool is denied with `approval needs an interactive terminal`.** You
 used `--require-approval` where there is nobody to ask: input is piped, or the command
 runs from cron or CI. That is deliberate, so the command cannot hang. Run it in a
-terminal, or drop the option.
+terminal, drop the option, or state the policy with `--approve allow` or `--approve deny`.
+
+**A call is denied with `the approval policy is 'deny'`.** With `--json` nothing is ever
+asked, and calls that need approval (those named with `--require-approval`, and
+`extract_invoice` always) are refused unless you pass `--approve allow`.
+
+**`The program 'docuquery' was not found on PATH.`** (or `'invoice-extract'`). The
+optional tools start programs from other projects, which are not installed with
+mini-agent. Install the project, or name the program with `--docuquery-program` or
+`--invoice-program`. On Windows a `.bat` or `.cmd` file is refused; give the real
+program, for example `'["python", "-m", "docuquery"]'`.
+
+**A program reading `--json` output gets an object, not a list.** Since 0.4.0 `--json`
+prints one object; the list of events it used to print is under `trace`.
 
 **A tool result ends with `... [truncated N characters]`.** Tool output is cut to 4,000
 characters. With `read_file`, ask for a line range; its header says where to continue.

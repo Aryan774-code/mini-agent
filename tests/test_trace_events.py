@@ -84,7 +84,7 @@ def test_cli_text_output_is_escaped_and_json_is_unchanged(
     assert not _has_controls(out) and "\\x1b[2J" in out
 
     assert main([*base, "--json"]) == 0
-    events = json.loads(capsys.readouterr().out)
+    events = json.loads(capsys.readouterr().out)["trace"]
     assert events[0] == {"step": 0, "kind": "task", "task": f"t{NASTY}"}
     assert events[-1]["output"] == NASTY
     assert set(events[1]) == {"step", "kind", "text", "tool_calls", "stop_reason", "dropped"}
@@ -228,7 +228,7 @@ def test_cli_trace_out_writes_one_json_object_per_event(
     base = ["run", "task", "--script", str(EXAMPLES / "demo.json"), "--sandbox", SANDBOX]
 
     assert main([*base, "--trace-out", str(out_file), "--json"]) == 0
-    printed = json.loads(capsys.readouterr().out)
+    printed = json.loads(capsys.readouterr().out)["trace"]
     lines = out_file.read_text(encoding="utf-8").splitlines()
     records = [json.loads(line) for line in lines]
 

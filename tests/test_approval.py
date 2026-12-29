@@ -149,10 +149,10 @@ def test_cli_asks_on_the_terminal(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], typed: str, approved: bool
 ) -> None:
     monkeypatch.setattr("sys.stdin", Terminal(typed))
-    assert main([*RUN_DEMO, "--require-approval", "add_note", "--json"]) == 0
+    assert main([*RUN_DEMO, "--require-approval", "add_note", "--json", "--approve", "ask"]) == 0
     captured = capsys.readouterr()
     assert captured.err == 'Approve add_note({"text": "Widget order 1041 total: 239.88"})? [y/N] '
-    (event,) = [e for e in json.loads(captured.out) if e["kind"] == "approval"]
+    (event,) = [e for e in json.loads(captured.out)["trace"] if e["kind"] == "approval"]
     assert (event["approved"], event["reason"]) == (approved, "by the user")
 
 

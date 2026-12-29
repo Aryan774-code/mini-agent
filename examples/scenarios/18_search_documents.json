@@ -1,0 +1,66 @@
+{
+  "description": "The optional search_documents tool runs a docuquery stand-in and hands the ranked passages to the model. A query that starts with dashes is still a query, not an option.",
+  "covers": [
+    "search_documents",
+    "contrib_tool"
+  ],
+  "task": "How long does a rollback take?",
+  "options": [
+    "--docuquery-dir",
+    "{fakes}/docs",
+    "--docuquery-program",
+    "[\"{python}\", \"{fakes}/fake_docuquery.py\"]"
+  ],
+  "steps": [
+    {
+      "text": "Searching the handbook.",
+      "tool_calls": [
+        {
+          "name": "search_documents",
+          "arguments": {
+            "query": "rollback minutes",
+            "top_k": 1
+          }
+        },
+        {
+          "name": "search_documents",
+          "arguments": {
+            "query": "--help"
+          }
+        },
+        {
+          "name": "search_documents",
+          "arguments": {
+            "query": "   "
+          }
+        }
+      ]
+    },
+    {
+      "text": "About four minutes, according to handbook.md lines 5-6."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output": "About four minutes, according to handbook.md lines 5-6.",
+    "tool_results": [
+      {
+        "name": "search_documents",
+        "is_error": false,
+        "content": "[1] handbook.md:5-6 (score 3.000)\n    To roll back a release, run the rollback command with the tag of the last healthy build. A rollback takes about four minutes because each region is drained first."
+      },
+      {
+        "name": "search_documents",
+        "is_error": false,
+        "content": "No passages matched '--help'."
+      },
+      {
+        "name": "search_documents",
+        "is_error": true,
+        "content": "query must not be empty"
+      }
+    ]
+  }
+}

@@ -9,7 +9,7 @@ runs.
 
 ```console
 $ mini-agent --version
-mini-agent 0.3.0
+mini-agent 0.4.0
 ```
 
 `mini-agent tools --sandbox examples/sandbox` prints the definitions a model would be
@@ -228,8 +228,11 @@ PASS  14_parallel_calls_keep_order.json
 PASS  15_script_runs_out.json
 PASS  16_memory_window.json
 PASS  17_every_tool.json
+PASS  18_search_documents.json
+PASS  19_extract_invoice.json
+PASS  20_extract_invoice_denied.json
 
-17 of 17 scenarios passed
+20 of 20 scenarios passed
 ```
 
 ## 8. Write a tool of your own
@@ -289,6 +292,8 @@ from `b: int`.
 
 - [reference.md](reference.md): every option, the script format, the trace format and
   the library.
+- [integration.md](integration.md): running `mini-agent` from another program, the JSON
+  it prints, the exit codes, and the two tools that run docuquery and invoice-extractor.
 - [troubleshooting.md](troubleshooting.md): when something does not work.
 - To use a real model, see [the Anthropic adapter](reference.md#anthropic-adapter). It
   needs your own API key and has not been run against the live API.

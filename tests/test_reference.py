@@ -51,11 +51,11 @@ def test_the_reference_documents_no_option_that_does_not_exist() -> None:
 
 
 def test_every_choice_exit_code_and_setting_is_in_the_reference() -> None:
-    for choice in ("scripted", "anthropic"):
+    for choice in ("scripted", "anthropic", "ask", "deny", "allow"):
         assert choice in REFERENCE
     for code in (0, 1, 2, 130):
         assert f"\n| {code} |" in REFERENCE
-    for setting in ("ANTHROPIC_API_KEY", "MINI_AGENT_MODEL"):
+    for setting in ("ANTHROPIC_API_KEY", "MINI_AGENT_MODEL", "ANTHROPIC_BASE_URL"):
         assert f"`{setting}`" in REFERENCE
     for stopped in ("completed", "max_steps", "model_error", "tool_calls_not_run", "interrupted"):
         assert f"`{stopped}`" in REFERENCE
@@ -66,5 +66,7 @@ def test_every_built_in_tool_and_trace_event_is_in_the_reference() -> None:
         assert f"\n| `{item.name}` |" in REFERENCE, item.name
         for parameter in item.parameters["properties"]:
             assert parameter in REFERENCE
+    for name in ("search_documents", "extract_invoice"):
+        assert f"\n| `{name}` |" in REFERENCE, name
     for kind in ("task", "model", "tool_call", "approval", "tool_result", "error", "finish"):
         assert f"\n| `{kind}` |" in REFERENCE, kind

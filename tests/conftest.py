@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 
+import pytest
 from hypothesis import HealthCheck, settings
 
 settings.register_profile(
@@ -26,3 +27,14 @@ settings.register_profile(
     suppress_health_check=[HealthCheck.too_slow],
 )
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
+
+
+@pytest.fixture(autouse=True)
+def _no_anthropic_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hide the developer's own key, address and model from every test.
+
+    A test that wants one sets it itself. Nothing here may reach a real
+    service, and a test must not pass or fail because of the machine it runs on.
+    """
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "MINI_AGENT_MODEL"):
+        monkeypatch.delenv(name, raising=False)

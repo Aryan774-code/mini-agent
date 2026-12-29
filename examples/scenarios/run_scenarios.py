@@ -7,10 +7,16 @@ command-line ``options``, the ``answers`` typed at approval prompts, and an
 ``expect`` block describing the run that must result. Each one is run exactly
 as a user would run it:
 
-    mini-agent run TASK --script FILE --sandbox examples/sandbox --json OPTIONS
+    mini-agent run TASK --script FILE --sandbox examples/sandbox --json --approve ask OPTIONS
 
 so the tools are really executed. Nothing here needs a network or an API key.
 The exit code is 0 when every scenario passes and 1 otherwise.
+
+In ``options``, ``{python}`` stands for the running Python interpreter,
+``{fakes}`` for the ``fakes`` directory beside this file and ``{sandbox}`` for
+``examples/sandbox``. The scenarios for the optional tools use them to run
+stand-in programs written in Python in place of docuquery and
+invoice-extractor, which are separate projects and are not installed here.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from mini_agent.cli import main
 
 HERE = Path(__file__).resolve().parent
 SANDBOX = HERE.parent / "sandbox"
+FAKES = HERE / "fakes"
 
 
 class _Terminal(io.StringIO):
@@ -70,9 +77,22 @@ def run_scenario(path: Path) -> list[str]:
     """Run one scenario and return what differed from its ``expect`` block (empty: it passed)."""
     scenario = json.loads(path.read_text(encoding="utf-8"))
     expect = scenario["expect"]
+    # Inside a JSON list the paths need their backslashes doubled, hence json.dumps.
+    places = {
+        "{python}": json.dumps(sys.executable)[1:-1],
+        "{fakes}": json.dumps(FAKES.as_posix())[1:-1],
+        "{sandbox}": json.dumps(SANDBOX.as_posix())[1:-1],
+    }
+    options = []
+    for option in scenario.get("options", []):
+        for name, value in places.items():
+            option = option.replace(name, value)
+        options.append(option)
+    # --json alone never asks; the scenarios are about what happens when it does.
+    policy = [] if "--approve" in options else ["--approve", "ask"]
     arguments = [
         "run", scenario["task"], "--script", str(path), "--sandbox", str(SANDBOX), "--json",
-        *scenario.get("options", []),
+        *policy, *options,
     ]  # fmt: skip
     answers = scenario.get("answers")
     terminal = _NoTerminal() if answers is None else _Terminal(answers)
@@ -88,11 +108,17 @@ def run_scenario(path: Path) -> list[str]:
 
     check("exit code", exit_code, expect["exit_code"])
     try:
-        events = json.loads(stdout.getvalue())
-    except json.JSONDecodeError:
-        return [*problems, f"no JSON trace was printed (stderr: {stderr.getvalue().strip()!r})"]
+        result = json.loads(stdout.getvalue())
+        events = result["trace"]
+    except (json.JSONDecodeError, TypeError, KeyError):
+        return [*problems, f"no JSON result was printed (stderr: {stderr.getvalue().strip()!r})"]
 
     finish = events[-1]
+    # The summary fields must say what the trace says.
+    check("result stop_reason", result.get("stop_reason"), finish.get("stopped"))
+    check("result answer", result.get("answer"), finish.get("output"))
+    check("result steps", result.get("steps"), finish.get("steps"))
+    check("result ok", result.get("ok"), exit_code == 0)
     check("last event", finish["kind"], "finish")
     check("stopped", finish.get("stopped"), expect["stopped"])
     check("steps", finish.get("steps"), expect["steps"])
@@ -102,6 +128,11 @@ def run_scenario(path: Path) -> list[str]:
         problems.append(f"final answer {finish.get('output')!r} does not match {expect['output_matches']!r}")
 
     results = [event for event in events if event["kind"] == "tool_result"]
+    check(
+        "result tool_calls",
+        [(call["name"], call["is_error"], call["content"]) for call in result.get("tool_calls", [])],
+        [(event["name"], event["is_error"], event["content"]) for event in results],
+    )
     wanted_results = expect.get("tool_results", [])
     check("number of tool results", len(results), len(wanted_results))
     for number, (actual, wanted) in enumerate(zip(results, wanted_results), start=1):

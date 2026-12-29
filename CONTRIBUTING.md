@@ -32,8 +32,9 @@ python -m build && twine check dist/*
 
 The type-check job in CI also installs the `anthropic` extra, so that the adapter is
 checked against the real SDK types: `pip install -e ".[dev,anthropic]"` does the same
-locally. Do not install that extra in the environment you run the tests in; a few tests
-check what happens when it is missing.
+locally. With the extra installed, `tests/test_base_url.py` also points the real SDK at
+a stub server on `127.0.0.1`; without it those tests are skipped. CI runs them in a job
+of their own (`sdk`). The suite passes either way.
 
 ## Rules
 
@@ -42,8 +43,9 @@ check what happens when it is missing.
   such a test is not accepted.
 - **No new runtime dependencies.** The core has none, and that is the point of the
   project. Development tools go in the `dev` extra.
-- **Tests stay offline.** No test may make a network call or need a key. The Anthropic
-  adapter is tested with a stub client.
+- **Tests stay offline.** No test may leave the machine or need a key. The Anthropic
+  adapter is tested with a stub client and with a stub server on `127.0.0.1`; the tools
+  that run other programs are tested with stand-ins written in Python.
 - **Keep the documents true.** A change users can see needs a line in `CHANGELOG.md`
   and, where it applies, in `README.md` or `docs/`. Examples in those files are run as
   tests, and `docs/reference.md` is checked against the command line: a new option

@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.4.0 - 2026-12-29
+
+This version makes mini-agent usable from other programs. Installed without extras and
+run without the new options it behaves as 0.3.0 did, except for the entries under
+"Changed".
+
+### Changed (behaviour you may notice)
+
+- **`mini-agent run --json` prints one JSON object, not a list.** The object has
+  `schema_version`, `ok`, `answer`, `stop_reason`, `steps`, `tool_calls`, `usage`,
+  `error`, `model` and `trace`. The list of events that 0.3.0 printed is unchanged and
+  is now under `trace`. A program that read the list must read `["trace"]` instead.
+- **`--json` no longer asks approval questions.** Calls that need approval are denied
+  unless `--approve allow` is given. 0.3.0 asked on standard error when standard input
+  was a terminal; `--approve ask` brings that back. Without `--json` nothing changes.
+- **Output that cannot be written is reported.** When standard output is a full disk the
+  command now prints `error: the output could not be written: ...` and exits with code
+  1; when the reader of a pipe has gone away (`mini-agent run ... | head -1`) it exits
+  with code 1 quietly. Both used to end with Python's own `Exception ignored` message
+  and exit code 120.
+- `ANTHROPIC_BASE_URL` is now checked before the run starts: a value that is not an
+  `http://` or `https://` address, or that contains a user name or password, is exit
+  code 2. (The `anthropic` SDK already read this variable; mini-agent now passes the
+  address to it explicitly.)
+
+### Added
+
+- **A documented contract for other programs**, in `docs/integration.md`: the JSON shape
+  with a real example, the exit codes, and what is fixed within 0.4.x. The README has a
+  "Stability" section.
+- `--approve {ask,deny,allow}`: what happens to calls that need approval.
+- `mini-agent tools --json`: the tool definitions in an object with a `schema_version`.
+  Plain `mini-agent tools` still prints the bare list.
+- `mini_agent.run_task(task, model, registry)` and `mini_agent.result_to_dict(result)`:
+  the same JSON object as a Python dict, for people who would rather import than start a
+  process.
+- **A base URL for the Claude adapter**: `--base-url`, `ANTHROPIC_BASE_URL` or
+  `AnthropicModel(base_url=...)`, so requests can go through a gateway that speaks the
+  Messages format. Tested against a stub server on `127.0.0.1` with the real SDK; not
+  run against the live API or a real gateway.
+- **Two optional tools in `mini_agent.contrib`, not registered by default**:
+  `search_documents` runs `docuquery search --json` and `extract_invoice` runs
+  invoice-extractor on a file inside an allowed folder (and needs approval). On the
+  command line they are turned on with `--docuquery-dir` and `--invoice-dir`;
+  `--docuquery-program` and `--invoice-program` name the program. They pass argument
+  lists, enforce a timeout and an output cap, give the program no API credentials, and
+  report a missing program as a tool error. Tested with stand-in programs only.
+- Three more scenarios (20 in all) for those tools, with the stand-in programs in
+  `examples/scenarios/fakes/`.
+
+### Fixed
+
+- **A `--trace-out` file on a full disk crashed the command at the end of the run** with
+  a traceback and exit code 1, although the reference said the run carries on and a
+  warning is printed. It now does what the reference says.
+- `Trace.write_jsonl` writes `\n` line endings on every platform, as `--trace-out`
+  already did; on Windows it wrote `\r\n`.
+
 ## 0.3.0 - 2026-12-29
 
 ### Changed (behaviour you may notice)

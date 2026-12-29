@@ -1,0 +1,52 @@
+{
+  "description": "extract_invoice reads a file, so it needs approval. With the deny policy, which is what --json uses unless --approve says otherwise, nobody is asked and the program is never started.",
+  "covers": [
+    "extract_invoice",
+    "contrib_tool",
+    "approval_policy_deny"
+  ],
+  "task": "What is the total of invoice acme-1041?",
+  "options": [
+    "--invoice-dir",
+    "{fakes}/invoices",
+    "--invoice-program",
+    "[\"{python}\", \"{fakes}/fake_invoice_extract.py\"]",
+    "--approve",
+    "deny"
+  ],
+  "answers": [
+    "yes"
+  ],
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "extract_invoice",
+          "arguments": {
+            "path": "acme-1041.txt"
+          }
+        }
+      ]
+    },
+    {
+      "text": "I was not allowed to read the invoice."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output": "I was not allowed to read the invoice.",
+    "tool_results": [
+      {
+        "name": "extract_invoice",
+        "is_error": true,
+        "content": "extract_invoice did not run: approval denied (the approval policy is 'deny')"
+      }
+    ],
+    "approvals": [
+      false
+    ],
+    "prompts": 0
+  }
+}

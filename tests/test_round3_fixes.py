@@ -113,8 +113,8 @@ def test_a_tool_called_all_cannot_be_confused_with_the_keyword(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     # "all" alone still gates every tool.
-    assert main([*BASE, "--require-approval", "all", "--json"]) == 0
-    events = json.loads(capsys.readouterr().out)
+    assert main([*BASE, "--require-approval", "all", "--json", "--approve", "ask"]) == 0
+    events = json.loads(capsys.readouterr().out)["trace"]
     assert len([e for e in events if e["kind"] == "approval"]) == 3
 
 

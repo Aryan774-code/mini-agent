@@ -171,7 +171,7 @@ def test_cli_asks_in_call_order_with_parallel_tools(
 
     monkeypatch.setattr("sys.stdin", Terminal())
     code = main(
-        ["run", "t", "--script", str(script), "--sandbox", SANDBOX, "--json",
+        ["run", "t", "--script", str(script), "--sandbox", SANDBOX, "--json", "--approve", "ask",
          "--require-approval", "add_note", "--parallel-tools", "4"]
     )  # fmt: skip
     captured = capsys.readouterr()
@@ -181,7 +181,7 @@ def test_cli_asks_in_call_order_with_parallel_tools(
         'Approve add_note({"text": "second"})',
         'Approve add_note({"text": "third"})',
     ]
-    results = [e["content"] for e in json.loads(captured.out) if e["kind"] == "tool_result"]
+    results = [e["content"] for e in json.loads(captured.out)["trace"] if e["kind"] == "tool_result"]
     assert results == [
         "Saved note 1.",
         "2",
@@ -202,7 +202,7 @@ def test_trace_file_of_a_run_that_hits_the_step_limit_ends_with_finish(
         ["run", "t", "--script", str(EXAMPLES / "demo.json"), "--sandbox", SANDBOX,
          "--max-steps", "2", "--trace-out", str(out), "--json"]
     )  # fmt: skip
-    printed = json.loads(capsys.readouterr().out)
+    printed = json.loads(capsys.readouterr().out)["trace"]
     records = _records(out)
     assert code == 1
     assert [(r["step"], r["kind"]) for r in records] == [(p["step"], p["kind"]) for p in printed]

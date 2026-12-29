@@ -56,11 +56,23 @@ These are tested behaviours, not promises of a hardened product.
   ask, and `Tool.invoke` or calling the function directly skips the check.
 - **Trace files and `--json` output are not escaped or redacted.** They hold exactly
   what the model and the tools produced. Treat them as you would the data itself.
-- **Denial of service by a tool.** A tool that never returns cannot be cancelled.
+- **Denial of service by a tool.** A tool that never returns cannot be cancelled. The
+  two optional tools that start other programs do stop them, after a timeout or too much
+  output, but not anything those programs start themselves.
+- **What the optional tools' programs do.** `search_documents` and `extract_invoice` run
+  docuquery and invoice-extractor with your permissions. mini-agent passes them an
+  argument list (no shell), no standard input and no API credentials, and
+  `extract_invoice` checks that the file is inside its folder first; what the programs
+  then do with their input is up to them.
+- **`--approve allow` approves everything that needs approval**, without asking. Use it
+  only for tools you would let the model call freely.
 - **The notes file** is plain JSON, readable by anyone who can read the file.
 
 ## Credentials
 
 The only credential the project uses is `ANTHROPIC_API_KEY`, read from the environment
-and passed to the SDK client. It is never written to the trace, to notes or to error
-messages. Never commit a key; `.env` files are in `.gitignore`.
+and passed to the SDK client. It is never written to the trace, to notes, to `--json`
+output or to error messages, and it is not passed on to programs the optional tools
+start. It is sent to one address: the SDK's default, or the one you set with
+`--base-url` or `ANTHROPIC_BASE_URL`. Whoever runs that address receives the key, so set
+it only to a server you trust. An address containing a user name or password is refused. Never commit a key; `.env` files are in `.gitignore`.

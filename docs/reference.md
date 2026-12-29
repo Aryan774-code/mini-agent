@@ -4,7 +4,7 @@
   [Settings](#settings)
 - [Script format](#script-format) · [Scenario files](#scenario-files) ·
   [Trace format](#trace-format)
-- [Built-in tools](#built-in-tools) · [Library](#library) ·
+- [Built-in tools](#built-in-tools) · [Optional tools](#optional-tools) · [Library](#library) ·
   [Anthropic adapter](#anthropic-adapter) · [How it behaves](#how-it-behaves)
 
 ## Commands
@@ -12,7 +12,7 @@
 | Command | What it does |
 |---|---|
 | `mini-agent run TASK [options]` | Run the agent on `TASK` and print the trace |
-| `mini-agent tools [options]` | Print the built-in tool definitions as JSON |
+| `mini-agent tools [options]` | Print the tool definitions as JSON: a bare list, or with `--json` an object with a `schema_version` |
 | `--version` | `mini-agent --version` prints the version |
 | `--help`, `-h` | Print usage. Works after `mini-agent`, `mini-agent run` and `mini-agent tools`. |
 | `python -m mini_agent ...` | The same command line, without the installed script |
@@ -25,39 +25,50 @@
 | `--script FILE` | none | JSON script for the scripted model. See [Script format](#script-format). |
 | `--max-steps N` | 8 | Maximum number of model calls. Must be at least 1. |
 | `--max-messages N` | 40 | Messages sent to the model on each step. Must be at least 2. Older ones are left out; see [memory](#how-it-behaves). |
-| `--require-approval TOOL` | none | Ask on the terminal before each call to `TOOL`. Repeat it for several tools, or use `all`. Every name is checked: an unknown one is an error even next to `all`. |
+| `--require-approval TOOL` | none | Make each call to `TOOL` need approval. Repeat it for several tools, or use `all`. Every name is checked: an unknown one is an error even next to `all`. |
+| `--approve {ask,deny,allow}` | `ask`; `deny` with `--json` | What happens to a call that needs approval: `ask` on the terminal, `deny` every one, or `allow` every one. |
 | `--parallel-tools N` | 1 | Run up to `N` tool calls of one model turn at the same time. Calls that need approval are still asked about and run one at a time. Results always come back in call order. |
-| `--json` | off | Print the whole trace as one JSON array when the run ends, instead of text as it happens. |
+| `--json` | off | Print one JSON object when the run ends, and nothing else on standard output: the answer, the stop reason, the steps, the tool calls, the usage and the trace. Never asks a question unless `--approve ask` is given. The shape is in [integration.md](integration.md). |
+| `--base-url URL` | `$ANTHROPIC_BASE_URL` | With `--model anthropic`: send requests, and the API key, to `URL` instead of the default address. See [integration.md](integration.md#using-a-gateway-as-the-claude-address). |
 | `--trace-out FILE` | none | Also write the trace to `FILE` as JSON Lines, as it happens. The file is replaced, but only once the command's other arguments have been accepted. |
 | `--sandbox DIR` | `.` | The only directory `search_files` and `read_file` may read. |
 | `--include-hidden` | off | Let the file tools see dotfiles and dot-directories such as `.env` and `.git`. |
 | `--notes FILE` | in memory | Keep notes in a JSON file, so they survive between runs. |
+| `--docuquery-dir DIR` | off | Add the [`search_documents`](#optional-tools) tool, which runs `docuquery search --json` in `DIR`. |
+| `--docuquery-program PROGRAM` | `docuquery` | The program `search_documents` runs: a name on `PATH`, a path, or a JSON list that also gives the first arguments. Needs `--docuquery-dir`. |
+| `--invoice-dir DIR` | off | Add the [`extract_invoice`](#optional-tools) tool, which runs invoice-extractor on a file inside `DIR`. Every call needs approval. |
+| `--invoice-program PROGRAM` | `invoice-extract` | The program `extract_invoice` runs, given like `--docuquery-program`. Needs `--invoice-dir`. |
 
-`mini-agent tools` accepts `--sandbox`, `--include-hidden` and `--notes` with the same
-meaning.
+`mini-agent tools` accepts `--sandbox`, `--include-hidden`, `--notes`, `--docuquery-dir`,
+`--docuquery-program`, `--invoice-dir` and `--invoice-program` with the same meaning, and
+has a `--json` of its own.
 
-With `--require-approval`, the question is printed to stderr and only `y` or `yes`
-approves. When stdin is not an interactive terminal (a pipe, a cron job, CI) nothing is
-read and every such call is denied, so the command never hangs.
+With `--approve ask`, the question is printed to stderr and only `y` or `yes` approves.
+When stdin is not an interactive terminal (a pipe, a cron job, CI) nothing is read and
+every such call is denied, so the command never hangs. With `--json` the default is
+`deny`: nothing is asked even when there is a terminal.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The run completed: the model finished on its own. Denied approvals and failed tool calls do not change this. |
-| 1 | The run ended early: `max_steps`, `model_error`, `tool_calls_not_run`, or a model stop reason such as `max_tokens` or `refusal`. |
-| 2 | The command could not start: bad arguments, an unreadable or invalid script, a missing sandbox, a damaged notes file, an unknown tool name, a trace file that cannot be written, or a missing API key. Nothing was run. |
-| 130 | Interrupted with Ctrl-C. |
+| 1 | The run ended early: `max_steps`, `model_error`, `tool_calls_not_run`, or a model stop reason such as `max_tokens` or `refusal`. With `--json` the result is still printed. Also: standard output could not be written (a closed pipe, a full disk). |
+| 2 | The command could not start: bad arguments, an unreadable or invalid script, a missing sandbox or tool folder, a damaged notes file, an unknown tool name, a trace file that cannot be written, a missing API key, or an unusable base URL. Nothing was run, and nothing is printed on standard output. |
+| 130 | Interrupted with Ctrl-C. Nothing is printed on standard output with `--json`. |
+
+[integration.md](integration.md#exit-codes) says what a calling program can rely on.
 
 ## Settings
 
-There is no configuration file. Two environment variables are read, both only with
+There is no configuration file. Three environment variables are read, all only with
 `--model anthropic`:
 
 | Variable | Meaning |
 |---|---|
 | `ANTHROPIC_API_KEY` | Your API key. Required; without it the command exits with code 2. |
 | `MINI_AGENT_MODEL` | Model ID to use. Default: `claude-sonnet-5-6`. |
+| `ANTHROPIC_BASE_URL` | Where requests, and the key, are sent instead of the default address. `--base-url` wins over it. It must be an `http://` or `https://` address without a user name or password; anything else is exit code 2. |
 
 Limits built into the tools:
 
@@ -103,15 +114,15 @@ The files in `examples/scenarios/` are scripts with extra top-level keys that
 | Key | Meaning |
 |---|---|
 | `task` | The task given to `mini-agent run` |
-| `options` | Extra command-line arguments, for example `["--max-steps", "2"]` |
-| `answers` | What is typed at each approval prompt. Leave it out to run without a terminal. |
+| `options` | Extra command-line arguments, for example `["--max-steps", "2"]`. `{python}`, `{fakes}` and `{sandbox}` in them stand for the running Python, `examples/scenarios/fakes` and `examples/sandbox`. |
+| `answers` | What is typed at each approval prompt. Leave it out to run without a terminal. The runner passes `--approve ask` unless `options` has its own `--approve`. |
 | `covers` | Labels for what the scenario exercises |
 | `expect` | `exit_code`, `stopped`, `steps`, `output` (or `output_matches`, a regular expression), `tool_results` (each with `name`, `is_error` and `content` or `matches`), `approvals`, `prompts`, and optionally `error_matches` and `dropped` |
 
 ## Trace format
 
-A run is recorded as a list of events. `--json` prints them as one array;
-`--trace-out` writes one per line with a UTC `time`, and `duration_s` (seconds) on
+A run is recorded as a list of events. `--json` prints them under `trace` in its
+result object; `--trace-out` writes one per line with a UTC `time`, and `duration_s` (seconds) on
 `model` and `tool_result` events.
 
 | `kind` | Fields |
@@ -145,6 +156,34 @@ warning is printed at the end.
 `read_file(path, start_line=1, end_line=None)` returns the text below a header such as
 `orders.txt: lines 1-5 of 5`. Longer files come back in pages of up to 3,500 characters,
 and the header then says which `start_line` to continue from.
+
+## Optional tools
+
+Two more tools start sibling command-line programs. They are off unless you turn them
+on, and the programs must be installed separately.
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `search_documents` | `query`, `top_k=5` | The best-matching passages of a docuquery index, each as `[rank] file:first-last (score N)` with its text below. Runs `docuquery search --json --top-k N -- QUERY`. |
+| `extract_invoice` | `path` | The fields of one invoice file as JSON, under `invoice`, with what the extractor reported under `messages`. Runs `invoice-extract --format json FILE`. Needs approval. |
+
+`top_k` is limited to 1-20 and a query to 500 characters. The programs get an argument
+list (never a shell command), no standard input and no API credentials, and are stopped
+after a timeout (30 and 60 seconds) or 200,000 bytes of output. `extract_invoice` only
+takes files inside its folder. Everything a calling program or a security review needs
+is in [integration.md](integration.md#tools-that-run-docuquery-and-invoice-extractor).
+
+In a program:
+
+```
+from mini_agent.contrib import make_extract_invoice, make_search_documents
+
+registry.register(make_search_documents("docs"))
+registry.register(make_extract_invoice("invoices"))
+```
+
+These tools have been tested only with stand-in programs, not with the real docuquery
+and invoice-extractor.
 
 ## Library
 
@@ -253,6 +292,9 @@ class MyModel:
     def generate(self, request: ModelRequest) -> ModelResponse: ...
 ```
 
+To run a task from another program and get one JSON-ready dict back, use
+`mini_agent.run_task`; see [integration.md](integration.md#from-python).
+
 A model must return a `ModelResponse`. Anything else, or one whose fields have the wrong
 types, ends the run with `model_error`, as an exception raised by `generate` does.
 
@@ -275,13 +317,18 @@ token usage, which the trace prints as a `Usage:` line. The key is read from
 `ANTHROPIC_API_KEY` and passed to the client explicitly; without it the command
 exits with an error.
 
+`--base-url`, `ANTHROPIC_BASE_URL` or `AnthropicModel(base_url=...)` sends the requests
+somewhere else, for example to a local gateway that speaks the same format. The key goes
+to that address with every request.
+
 Assistant turns are replayed to the API exactly as they were received, including
 thinking blocks. Once memory truncation has dropped older messages, thinking
 blocks are left out of the replayed turns, because they are tied to the
 conversation that produced them.
 
 **This adapter has not been run against the live API.** It is covered only by
-tests that inject a stub client and assert on the requests it would send.
+tests that inject a stub client and assert on the requests it would send, and by tests
+that point the real `anthropic` SDK at a stub server on `127.0.0.1`.
 
 ## How it behaves
 

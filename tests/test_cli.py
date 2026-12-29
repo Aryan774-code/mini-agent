@@ -41,7 +41,7 @@ def test_error_recovery_script_shows_errors_and_still_completes(
 
 def test_run_json_output_is_machine_readable(capsys: pytest.CaptureFixture[str]) -> None:
     main(["run", "task", "--script", str(EXAMPLES / "demo.json"), "--sandbox", SANDBOX, "--json"])
-    events = json.loads(capsys.readouterr().out)
+    events = json.loads(capsys.readouterr().out)["trace"]
     assert events[0] == {"step": 0, "kind": "task", "task": "task"}
     assert events[-1]["kind"] == "finish" and events[-1]["stopped"] == "completed"
 
@@ -94,7 +94,7 @@ def test_output_survives_a_console_that_cannot_print_everything(
     sys.stdout.flush()
     text = raw.getvalue().decode("cp1252")
     if extra:
-        assert json.loads(text)[0]["task"] == "a → b"
+        assert json.loads(text)["trace"][0]["task"] == "a → b"
     else:
         assert text.startswith("Task: a \\u2192 b")
 
