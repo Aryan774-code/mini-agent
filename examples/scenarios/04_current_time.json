@@ -1,0 +1,33 @@
+{
+  "description": "current_time returns the UTC time with the weekday. The value changes, so its shape is checked.",
+  "covers": [
+    "current_time"
+  ],
+  "task": "What time is it?",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "current_time",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "text": "It is {{last_result}}."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output_matches": "It is \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\+00:00 \\((Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\)\\.",
+    "tool_results": [
+      {
+        "name": "current_time",
+        "is_error": false,
+        "matches": "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\+00:00 \\((Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\)"
+      }
+    ]
+  }
+}

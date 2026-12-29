@@ -49,60 +49,30 @@ for a production agent runtime.
 | `builtins/` | `calculator`, `search_files`, `read_file`, `current_time`, `add_note` / `list_notes` / `search_notes` |
 | `cli.py`, `__main__.py` | `mini-agent run` and `mini-agent tools`; also `python -m mini_agent` |
 
-Design decisions worth knowing:
-
-- **Tools are plain functions.** `@tool` reads the signature and docstring and builds
-  the schema. The description sent to the model is the whole docstring up to the first
-  section heading (`Args:`, `Returns:`, `Raises:`), not only its first line; `Args:`
-  entries become parameter descriptions. Supported hints: `str`, `int`, `float`, `bool`, `list[T]`, `tuple[...]`,
-  `dict[str, T]`, `Literal[...]`, `Optional[T]`, unions, `Annotated[T, "description"]`,
-  and dataclasses made of these, nested as deep as you like. Anything else fails at
-  decoration time, not at call time.
-- **Arguments are validated, then converted.** A dataclass parameter receives an
-  instance, not a dict. Errors name the exact place, such as
-  `arguments.order.items[0].qty: expected integer, got str`. A `ValueError` or
-  `TypeError` raised in `__post_init__` is reported the same way.
-- **Approval fails closed.** A tool marked `requires_approval` runs only after an
-  approver returns `True` or `Decision(True)`. No approver, an approver that raises, or any other answer
-  is a denial, which goes back to the model as an error result. The registry enforces
-  this, so calling `ToolRegistry.execute` directly does not skip it.
-- **Tool calls never raise into the loop.** Unknown tools, invalid arguments and
-  exceptions inside a tool all become error results that are sent back to the model,
-  which can then correct itself. Every result, error messages included, is cut to
-  `max_output_chars` (4,000 by default).
-- **Tools only run when the model stopped for tool use.** If a turn was cut off or
-  refused, any tool calls in it may be incomplete, so they are not executed. They are
-  never dropped silently: the trace gets an `error` entry naming them, and the run does
-  not report `completed`. A `ModelResponse` built without a `stop_reason` gets
-  `tool_use` when it has tool calls and `end_turn` when it has none.
-- **Tool calls can run at the same time, if you ask.** By default the calls of one turn
-  run one after another. With `parallel_tools=N` (or `--parallel-tools N`) calls that
-  need no approval run in a thread pool; calls that need approval are still asked about
-  and run one at a time. Results always go back to the model in call order.
-- **Memory truncation is explicit.** The first message and the latest user message
-  (the current task) are always kept, followed by the most recent messages up to
-  `max_messages`. A tool result is never sent without its call, and the latest exchange
-  is always sent whole, even if that exceeds a very small `max_messages`. Full history
-  is kept in memory.
-- **The calculator does not use `eval`.** It parses with `ast` and walks the tree
-  against an allow-list of nodes, operators, names and functions, with limits on
-  expression length, exponent size and rounding digits.
-- **File access is confined to one directory.** `search_files` and `read_file` share one
-  check: paths and patterns containing `..` or an absolute path are rejected, and every
-  path is resolved, following symlinks, and must still be inside the sandbox.
-- **Hidden files are off limits by default.** Dotfiles and everything inside a
-  dot-directory (`.env`, `.git/config`, `.ssh/`) are skipped by `search_files` and
-  refused by `read_file`, also when reached through a symlink with an ordinary name.
-  `--include-hidden`, or `include_hidden=True` in the library, turns that off.
-- **Text output is escaped.** The text trace and the approval prompt show control
-  characters as `\x1b`-style escapes, so a file or a model reply cannot clear the screen
-  or rewrite earlier lines. `--json` output and the trace data are not altered.
+How each piece behaves, and why, is written up in
+[docs/reference.md](docs/reference.md#how-it-behaves).
 
 ## Install
 
-Requires Python 3.11 or newer. The current version was developed and tested on Python
-3.12 (Linux); the GitHub Actions workflow runs the tests on Python 3.11 to 3.14 on Linux
-and on Python 3.13 on Windows.
+Requires Python 3.11 or newer. There are no runtime dependencies. The GitHub Actions
+workflow runs the tests on Python 3.11 to 3.14 on Linux and on Python 3.13 on Windows.
+
+### Install a release
+
+Each version is published on the
+[Releases page](https://github.com/Aryan774-code/mini-agent/releases) with a wheel and a
+source archive attached. Download the wheel and install the file:
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
+pip install mini_agent-0.3.0-py3-none-any.whl
+```
+
+**Do not `pip install mini-agent` by name.** This project is not published on PyPI, so
+that name there is not this project.
+
+### Install from a clone
 
 ```bash
 git clone https://github.com/Aryan774-code/mini-agent.git
@@ -112,9 +82,10 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-There are no runtime dependencies. The `dev` extra installs the tools the checks use:
-`pytest`, `pytest-cov`, `ruff`, `mypy`, `build` and `twine`. The Anthropic adapter needs
-the optional extra: `pip install -e ".[anthropic]"`.
+The `dev` extra installs the tools the checks use: `pytest`, `pytest-cov`, `hypothesis`,
+`ruff`, `mypy`, `build` and `twine`. The Anthropic adapter needs the optional extra:
+`pip install -e ".[anthropic]"`. The examples below use the files in `examples/`, which
+come with the clone and the source archive, not with the wheel.
 
 `mini-agent --version` and `python -m mini_agent --version` print the installed version.
 
@@ -160,109 +131,9 @@ executed, and the `result:` lines are their real output. `{{last_result}}` and
 `{{result:N}}` in a script are filled in from those results, which is how the
 note and the final answer contain `239.88`.
 
-A second script shows failures being fed back to the model instead of crashing
-the run:
-
-```bash
-mini-agent run "Try to misbehave" --script examples/error_recovery.json --sandbox examples/sandbox
-```
-
-```
-Task: Try to misbehave
-
-[step 1]
-  model:  Trying something the calculator must refuse.
-  call:   calculator({"expression": "__import__('os').getcwd()"})
-  error:  Only these functions are allowed: abs, ceil, cos, exp, floor, log, log10, max, min, round, sin, sqrt, tan
-
-[step 2]
-  model:  That was rejected. Trying a tool that does not exist, and a search outside the sandbox.
-  call:   web_search({"query": "weather"})
-  error:  Unknown tool 'web_search'. Available: add_note, calculator, current_time, list_notes, read_file, search_files, search_notes
-  call:   search_files({"query": "secret", "pattern": "../*"})
-  error:  pattern must be a relative glob inside the sandbox, without '..'
-
-[step 3]
-  model:  Wrong argument type this time.
-  call:   calculator({"expression": 42})
-  error:  arguments.expression: expected string, got int
-
-[step 4]
-  model:  All four bad calls were reported as errors and the run kept going. A valid call still works.
-  call:   calculator({"expression": "sqrt(2) * 10"})
-  result: 14.142135623730951
-
-[step 5]
-  model:  Done: the last result was 14.142135623730951.
-
-Finished: completed after 5 step(s)
-Final answer: Done: the last result was 14.142135623730951.
-```
-
-#### Approving tool calls
-
-`--require-approval TOOL` asks before each call to that tool. Repeat it for several
-tools, or use `all`. The question is printed to stderr, and only `y` or `yes` approves:
-
-```bash
-mini-agent run "Note the first order" --script examples/approval.json --sandbox examples/sandbox --require-approval add_note
-```
-
-```
-Task: Note the first order
-
-[step 1]
-  model:  Reading the first order.
-  call:   read_file({"path": "orders.txt", "start_line": 3, "end_line": 3})
-  result: orders.txt: lines 3-3 of 5
-          2026-03-16  order 1041  widget      qty 12  unit price 19.99
-
-[step 2]
-  model:  Trying to save a note about it.
-  call:   add_note({"text": "Check order 1041"})
-Approve add_note({"text": "Check order 1041"})? [y/N] n
-  approval: denied (by the user)
-  error:  add_note did not run: approval denied (by the user)
-
-[step 3]
-  model:  The note step returned: add_note did not run: approval denied (by the user)
-
-Finished: completed after 3 step(s)
-Final answer: The note step returned: add_note did not run: approval denied (by the user)
-```
-
-When stdin is not an interactive terminal (a pipe, a cron job, CI) nothing is read and
-every such call is denied, so the command never hangs. A denial does not change the exit
-code: it is 0 if the model still finishes. Ctrl-C at the prompt stops the run with exit
-code 130.
-
-#### Options
-
-| Option | Meaning |
-|---|---|
-| `--max-steps N` | Maximum model calls (default 8). Exit code is 1 if the run did not complete. |
-| `--max-messages N` | Size of the context window kept by memory (default 40) |
-| `--require-approval TOOL` | Ask on the terminal before each call to `TOOL` (repeatable, or `all`) |
-| `--parallel-tools N` | Run up to `N` tool calls of one turn at the same time (default 1) |
-| `--sandbox DIR` | The only directory `search_files` and `read_file` may read (default: current directory) |
-| `--include-hidden` | Let the file tools see dotfiles and dot-directories such as `.env` and `.git` |
-| `--notes FILE` | Persist notes to a JSON file instead of keeping them in memory |
-| `--json` | Print the trace as JSON when the run ends, instead of text as it happens |
-| `--trace-out FILE` | Also write the trace to `FILE` as JSON Lines, with timestamps and durations |
-| `--version` | Print the version |
-| `mini-agent tools --sandbox DIR` | Print the built-in tool definitions as JSON |
-
-`--trace-out` writes one JSON object per event, as it happens, so an interrupted run
-still leaves the events up to that point. Each line has a UTC `time`; `model` and
-`tool_result` lines also have `duration_s`, the seconds the model call or the tool took:
-
-```json
-{"time": "2026-12-29T09:15:02.118Z", "step": 2, "kind": "tool_result", "duration_s": 0.000041, "id": "call_2", "name": "calculator", "content": "239.88", "is_error": false}
-```
-
-A script is checked when it is loaded. A tool call without a `name`, or a misspelt key
-such as `tool_call`, stops the command with exit code 2 and a message naming the step,
-before anything runs.
+[docs/tutorial.md](docs/tutorial.md) carries on from here: failures fed back to the
+model, approving tool calls, saving the trace to a file, and writing a tool of your own.
+Every option and exit code is listed in [docs/reference.md](docs/reference.md).
 
 ### As a library
 
@@ -298,135 +169,47 @@ the model's own stop reason (for example `max_tokens` or `refusal`).
 `result.trace.to_dict()` gives the whole run as data; `result.trace.to_records()` and
 `result.trace.write_jsonl(path)` add a timestamp and durations to each event.
 
-To follow a run while it is going, pass `on_event`. It is called with each `TraceEvent`
-as it is recorded; `render_event` turns one into the same text the command line prints.
-`parallel_tools` lets the tool calls of one turn run at the same time:
+Parallel tool calls, dataclass parameters, approvers, the `on_event` hook and the
+Anthropic adapter are shown in [docs/reference.md](docs/reference.md#library). The
+adapter has not been run against the live API; it is covered only by tests that use a
+stub client.
 
-```python
-import time
+## How well it works
 
-from mini_agent import Agent, ToolRegistry, tool
-from mini_agent.models import ScriptedModel
-
-
-@tool
-def fetch(name: str) -> str:
-    """Pretend to fetch something slow."""
-    time.sleep(0.2)
-    return f"{name} ok"
-
-
-model = ScriptedModel([
-    {"tool_calls": [{"name": "fetch", "arguments": {"name": n}} for n in ("a", "b", "c")]},
-    {"text": "Fetched: {{result:1}}, {{result:2}}, {{result:3}}."},
-])
-agent = Agent(
-    model,
-    ToolRegistry([fetch]),
-    parallel_tools=3,
-    on_event=lambda event: print(event.step, event.kind),
-)
-started = time.perf_counter()
-result = agent.run("Fetch a, b and c")
-print(result.output)                         # Fetched: a ok, b ok, c ok.
-print(time.perf_counter() - started < 0.5)   # True: three 0.2 s calls overlapped
-```
-
-Tools that run in parallel are called from worker threads, so they must be safe to call
-that way. The built-in tools are. A hook that raises is ignored, so a broken display
-cannot stop a run.
-
-Dataclass parameters and an approver together:
-
-```python
-from dataclasses import dataclass
-
-from mini_agent import Agent, Decision, ToolCall, ToolRegistry, tool
-from mini_agent.models import ScriptedModel
-
-
-@dataclass
-class Item:
-    sku: str
-    qty: int = 1
-
-
-@dataclass
-class Order:
-    customer: str
-    items: list[Item]
-
-
-@tool(requires_approval=True)
-def place_order(order: Order) -> str:
-    """Place an order."""
-    return f"{order.customer}: {sum(item.qty for item in order.items)} unit(s)"
-
-
-def approver(call: ToolCall) -> bool | Decision:
-    total = sum(item.get("qty", 1) for item in call.arguments["order"]["items"])
-    return True if total <= 10 else Decision(False, "over 10 units needs a manager")
-
-
-def order(qty):
-    return {"order": {"customer": "Ada", "items": [{"sku": "widget", "qty": qty}]}}
-
-
-model = ScriptedModel([
-    {"tool_calls": [{"name": "place_order", "arguments": order(qty)}]} for qty in ("2", 50, 2)
-] + [{"text": "Done."}])
-result = Agent(model, ToolRegistry([place_order]), approver=approver).run("Order widgets")
-for event in result.trace.of_kind("tool_result"):
-    print(event.data["content"])
-```
-
-Output:
-
-```
-arguments.order.items[0].qty: expected integer, got str
-place_order did not run: approval denied (over 10 units needs a manager)
-Ada: 2 unit(s)
-```
-
-An approver receives the `ToolCall` and returns `True`, `False` or a `Decision` with a
-reason for the model. Invalid calls are rejected before anyone is asked, and each decision
-is recorded in the trace as an `approval` event. To gate a tool you did not write, call
-`registry.require_approval("add_note")`.
-
-`read_file(path, start_line=1, end_line=None)` returns the text below a header such as
-`orders.txt: lines 1-5 of 5`. Longer files come back in pages of up to 3,500 characters,
-and the header then says which `start_line` to continue from.
-
-To plug in another model, implement one method:
-
-```python
-class MyModel:
-    def generate(self, request: ModelRequest) -> ModelResponse: ...
-```
-
-### Anthropic adapter
+The repository has 17 scripted end-to-end scenarios in `examples/scenarios/`. Each is run
+through the real command line with the real built-in tools, and its exit code, final
+answer, every tool result and every approval decision are compared with what the file
+says must happen. Together they cover all seven built-in tools, a denied and a granted
+approval, tool errors fed back to the model, an unknown tool, invalid arguments, sandbox
+refusals, the step limit, a failing model, the memory window and parallel calls.
 
 ```bash
-pip install -e ".[anthropic]"
-export ANTHROPIC_API_KEY=...          # your own key; never commit it
-export MINI_AGENT_MODEL=claude-sonnet-5-6   # optional; this is the default
-mini-agent run "What is 17 * 23, and what day is it?" --model anthropic
+python examples/scenarios/run_scenarios.py
 ```
 
-`AnthropicModel` converts the conversation to the Messages API tool-use format
-(`tool_use` blocks from the model, `tool_result` blocks back in a single user
-message, `is_error` set on failures), calls `client.messages.create`, and reports
-token usage, which the trace prints as a `Usage:` line. The key is read from
-`ANTHROPIC_API_KEY` and passed to the client explicitly; without it the command
-exits with an error.
+**17 of 17 scenarios pass** (Python 3.11, 3.12 and 3.14 on Linux; the test suite runs
+them on every CI leg). Read that number for what it is: the scenarios are synthetic, and
+were written alongside the tool by the same author, so they show that the runtime does
+what it is documented to do, not how a real model would fare with it. They also passed
+unchanged against version 0.2.0: no bug was found through them, and nothing was tuned to
+make them pass.
 
-Assistant turns are replayed to the API exactly as they were received, including
-thinking blocks. Once memory truncation has dropped older messages, thinking
-blocks are left out of the replayed turns, because they are tied to the
-conversation that produced them.
+Separately, property-based tests (`tests/test_properties.py`, using `hypothesis`) check
+rules over generated inputs: the calculator against Python's own arithmetic, schema
+generation for generated function signatures, the memory window, output truncation and
+control-character escaping. They found one bug, which is fixed and listed in the
+[changelog](CHANGELOG.md).
 
-**This adapter has not been run against the live API.** It is covered only by
-tests that inject a stub client and assert on the requests it would send.
+## Documentation
+
+| | |
+|---|---|
+| [docs/tutorial.md](docs/tutorial.md) | A five-minute walk-through using only the bundled files |
+| [docs/reference.md](docs/reference.md) | Every command, option, setting and exit code; the script and trace formats; the library |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | The errors a new user is most likely to hit |
+| [SECURITY.md](SECURITY.md) | How to report a problem, and what the tool does and does not protect against |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Set-up, the checks to run, and the rule that every fix needs a test |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 
 ## Tests
 
@@ -435,26 +218,13 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-The tests that use symlinks, including the ones checking that file access does not follow
-a symlink out of the sandbox or to a hidden file, are skipped where the operating system
-does not allow creating symlinks, which is common on Windows.
-
 The suite is fully offline: no test makes a network call or needs an API key. The
-Anthropic adapter's error handling is tested against a stand-in for the SDK's exception
-classes, and the examples in this README are run as tests, so they cannot drift from
-what the code does.
+examples in this README and in `docs/` are run as tests, so they cannot drift from what
+the code does. Tests that need symlinks are skipped where the operating system does not
+allow creating them, which is common on Windows.
 
 The same checks run in GitHub Actions (`.github/workflows/tests.yml`) on every pull
-request and every push to `main`:
-
-```bash
-ruff check .
-mypy src
-python -m pytest --cov --cov-fail-under=94
-python -m build && twine check dist/*
-```
-
-Tests run on Python 3.11, 3.12, 3.13 and 3.14 on Linux, and on Python 3.13 on Windows.
+request and every push to `main`; [CONTRIBUTING.md](CONTRIBUTING.md) lists them.
 
 ## Limitations
 

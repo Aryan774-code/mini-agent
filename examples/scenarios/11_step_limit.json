@@ -1,0 +1,67 @@
+{
+  "description": "The script wants four model calls but --max-steps allows two. The run stops with max_steps and exit code 1; the two calls that ran keep their results.",
+  "covers": [
+    "step_limit"
+  ],
+  "task": "Keep calculating.",
+  "options": [
+    "--max-steps",
+    "2"
+  ],
+  "steps": [
+    {
+      "text": "One.",
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "1 + 1"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Two.",
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "2 + 2"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Three.",
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "3 + 3"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Done."
+    }
+  ],
+  "expect": {
+    "exit_code": 1,
+    "stopped": "max_steps",
+    "steps": 2,
+    "output": "Two.",
+    "tool_results": [
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "2"
+      },
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "4"
+      }
+    ]
+  }
+}

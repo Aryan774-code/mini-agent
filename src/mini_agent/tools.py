@@ -65,14 +65,14 @@ def schema_for(annotation: Any, _parents: tuple[type, ...] = ()) -> dict[str, An
     origin = typing.get_origin(annotation)
     args = typing.get_args(annotation)
 
-    # Before anything that hashes the annotation: Annotated metadata may be a
-    # list or a dict, which cannot be hashed.
     if origin is Annotated:
         schema = schema_for(args[0], _parents)
         description = next((meta for meta in args[1:] if isinstance(meta, str)), None)
         return {**schema, "description": description} if description else schema
 
-    if annotation in _PRIMITIVES:
+    # Only a plain class can be a primitive. Looking any annotation up in the
+    # table would hash it, and list[Annotated[str, [...]]] cannot be hashed.
+    if isinstance(annotation, type) and annotation in _PRIMITIVES:
         return {"type": _PRIMITIVES[annotation]}
     if _is_dataclass_type(annotation):
         if annotation in _parents:

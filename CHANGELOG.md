@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.3.0 - 2026-12-29
+
+### Changed (behaviour you may notice)
+
+- **Ctrl-C is recorded.** An interrupted run now adds an `error` event (`Interrupted`)
+  and a `finish` event with `stopped: "interrupted"` before it stops, so the text trace
+  ends with `Finished: interrupted after N step(s)` and a `--trace-out` file always ends
+  with a `finish` line. The exit code is still 130, and `Agent.run` still raises
+  `KeyboardInterrupt`.
+- **`--require-approval all` no longer hides a misspelt name.** `--require-approval all
+  --require-approval ad_note` used to run with every tool gated; it is now exit code 2
+  with `Unknown tool 'ad_note'`.
+- **A malformed reply from a model ends the run with `model_error`.** A custom model
+  that returns something other than a `ModelResponse`, or one whose usage counts are not
+  numbers, used to crash `Agent.run` with a `TypeError` or `AttributeError`.
+- **`ToolRegistry(max_output_chars=...)` rejects a negative number** with `ValueError`.
+  It used to cut output at the wrong place and report the wrong count.
+- **`--trace-out` files use `\n` line endings on every platform**, Windows included.
+
+### Added
+
+- `examples/scenarios/`: 17 scripted end-to-end scenarios with the results they must
+  produce, and `examples/scenarios/run_scenarios.py`, which runs them through the command
+  line and reports how many pass.
+- Property-based tests (`hypothesis`, new in the `dev` extra) for the calculator, schema
+  generation, the memory window, output truncation and control-character escaping.
+- `docs/tutorial.md`, `docs/reference.md`, `docs/troubleshooting.md`, `SECURITY.md` and
+  `CONTRIBUTING.md`. The README is shorter and links to them.
+- A release workflow: pushing a tag `vX.Y.Z` builds the wheel and source archive and
+  publishes them on the GitHub Releases page.
+
+### Fixed
+
+- A script or notes file saved as "UTF-8 with BOM", as Windows Notepad may do, was
+  rejected as invalid JSON.
+- A script that is not UTF-8, or is nested too deeply, escaped as a raw
+  `UnicodeDecodeError` or `RecursionError` instead of a `ModelError` naming the file.
+- A command rejected for a bad `--max-steps`, `--max-messages` or `--parallel-tools`
+  had already emptied the `--trace-out` file left by an earlier run. The file is now
+  opened only after the other arguments are accepted.
+- `Annotated[...]` metadata that cannot be hashed, such as a list, broke schema
+  generation with `unhashable type`, also when nested as in
+  `list[Annotated[str, "text", [...]]]`. The nested case was found by the property tests.
+
+### Internal
+
+- Tests that results stay in call order with parallel tools when calls fail and when
+  approvals are asked, and that the trace file is complete for runs that end in an error.
+- A test that fails when a command-line option is missing from `docs/reference.md`.
+- CI: failing tests are annotated in the run summary, the type-check job installs the
+  `anthropic` extra, the coverage floor applies on Linux only, and the checkout and
+  setup-python actions are on their current major versions.
+
 ## 0.2.0 - 2026-12-29
 
 ### Changed (behaviour you may notice)

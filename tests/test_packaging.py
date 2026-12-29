@@ -49,3 +49,10 @@ def test_the_changelog_has_a_section_for_this_version() -> None:
 
 def test_the_typing_marker_is_shipped() -> None:
     assert (Path(mini_agent.__file__).parent / "py.typed").is_file()
+
+
+def test_the_source_archive_lists_the_examples_and_documents() -> None:
+    # The README says the examples come with the source archive.
+    manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
+    for needed in ("recursive-include examples", "recursive-include docs", "SECURITY.md"):
+        assert needed in manifest

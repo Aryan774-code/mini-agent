@@ -1,0 +1,101 @@
+{
+  "description": "Five tool steps with --max-messages 4. On the last model call only the task and the latest exchange are sent, so eight older messages are dropped and {{result:1}} is the newest result.",
+  "covers": [
+    "memory",
+    "calculator"
+  ],
+  "task": "Count up.",
+  "options": [
+    "--max-messages",
+    "4"
+  ],
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "1 * 10"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "2 * 10"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "3 * 10"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "4 * 10"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "5 * 10"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The only result still in view is {{result:1}}."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 6,
+    "output": "The only result still in view is 50.",
+    "tool_results": [
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "10"
+      },
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "20"
+      },
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "30"
+      },
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "40"
+      },
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "50"
+      }
+    ],
+    "dropped": 8
+  }
+}

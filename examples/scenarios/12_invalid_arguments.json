@@ -1,0 +1,83 @@
+{
+  "description": "Wrong type, missing argument, unexpected argument and a string where a number belongs: each is rejected before the tool runs, with a message naming the place.",
+  "covers": [
+    "tool_error",
+    "calculator",
+    "read_file",
+    "search_files"
+  ],
+  "task": "Call tools badly.",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": 42
+          }
+        },
+        {
+          "name": "calculator",
+          "arguments": {}
+        },
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "orders.txt",
+            "lines": 3
+          }
+        },
+        {
+          "name": "search_files",
+          "arguments": {
+            "query": "widget",
+            "max_results": "5"
+          }
+        },
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "orders.txt",
+            "start_line": 0
+          }
+        }
+      ]
+    },
+    {
+      "text": "All five calls were rejected."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output": "All five calls were rejected.",
+    "tool_results": [
+      {
+        "name": "calculator",
+        "is_error": true,
+        "content": "arguments.expression: expected string, got int"
+      },
+      {
+        "name": "calculator",
+        "is_error": true,
+        "content": "arguments: missing required argument 'expression'"
+      },
+      {
+        "name": "read_file",
+        "is_error": true,
+        "content": "arguments: unexpected argument 'lines'"
+      },
+      {
+        "name": "search_files",
+        "is_error": true,
+        "content": "arguments.max_results: expected integer, got str"
+      },
+      {
+        "name": "read_file",
+        "is_error": true,
+        "content": "start_line must be at least 1"
+      }
+    ]
+  }
+}

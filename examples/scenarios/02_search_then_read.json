@@ -1,0 +1,54 @@
+{
+  "description": "search_files finds lines in two files; read_file then reads a file in a subdirectory.",
+  "covers": [
+    "search_files",
+    "read_file"
+  ],
+  "task": "Where are gaskets mentioned, and how do they ship?",
+  "steps": [
+    {
+      "text": "Searching.",
+      "tool_calls": [
+        {
+          "name": "search_files",
+          "arguments": {
+            "query": "GASKET",
+            "pattern": "*.txt"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Reading the shipping rules.",
+      "tool_calls": [
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "notes/shipping.md"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Gaskets appear in the inventory and the order log. Order 1042 is 40 units, so it ships by freight."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 3,
+    "output": "Gaskets appear in the inventory and the order log. Order 1042 is 40 units, so it ships by freight.",
+    "tool_results": [
+      {
+        "name": "search_files",
+        "is_error": false,
+        "content": "inventory.txt:4: gasket   in stock: 310\norders.txt:4: 2026-03-17  order 1042  gasket      qty 40  unit price 0.85"
+      },
+      {
+        "name": "read_file",
+        "is_error": false,
+        "content": "notes/shipping.md: lines 1-3 of 3\n# Shipping\n\nOrders under 25 units ship by courier. Larger orders ship by freight."
+      }
+    ]
+  }
+}

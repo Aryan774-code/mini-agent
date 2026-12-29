@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -82,14 +83,15 @@ def test_results_stay_in_call_order_when_later_calls_fail_first(workers: int) ->
 
 
 def test_results_stay_in_call_order_around_slow_and_failing_approvals() -> None:
-    started: dict[str, float] = {}
-    asked: list[tuple[str, float]] = []
+    running = threading.Event()
+    overlapped: list[bool] = []
+    asked: list[str] = []
 
     @tool
     def look(name: str) -> str:
         """Needs no approval; slower than the approver."""
-        started[name] = time.perf_counter()
-        time.sleep(0.1)
+        running.set()
+        time.sleep(0.05)
         return f"saw {name}"
 
     @tool(requires_approval=True)
@@ -99,8 +101,9 @@ def test_results_stay_in_call_order_around_slow_and_failing_approvals() -> None:
 
     def approver(call: ToolCall) -> bool | Decision:
         name = call.arguments["name"]
-        asked.append((name, time.perf_counter()))
-        time.sleep(0.02)
+        asked.append(name)
+        # No sleeping and hoping: wait until an ungated call is really running.
+        overlapped.append(running.wait(timeout=10))
         if name == "broken":
             raise RuntimeError("approver crashed")
         return Decision(name != "no", "policy")
@@ -131,7 +134,7 @@ def test_results_stay_in_call_order_around_slow_and_failing_approvals() -> None:
         "saw z",
     ]
     # Approvals are asked in call order, one at a time; the invalid call is never asked about.
-    assert [name for name, _ in asked] == ["yes", "no", "broken"]
+    assert asked == ["yes", "no", "broken"]
     approvals = result.trace.of_kind("approval")
     assert [(e.data["id"], e.data["approved"]) for e in approvals] == [
         ("call_1", True),
@@ -139,7 +142,7 @@ def test_results_stay_in_call_order_around_slow_and_failing_approvals() -> None:
         ("call_5", False),
     ]
     # The ungated calls were already running while the first question was open.
-    assert started["x"] < asked[0][1] + 0.02
+    assert overlapped == [True, True, True]
     kinds = [e.kind for e in result.trace.events if e.step == 1]
     assert kinds == ["model", *["tool_call"] * 7, *["approval"] * 3, *["tool_result"] * 7]
 

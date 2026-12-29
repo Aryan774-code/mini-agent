@@ -1,0 +1,53 @@
+{
+  "description": "With every tool gated and no interactive terminal, nothing is asked and every call is denied: the command cannot hang.",
+  "covers": [
+    "approval_denied"
+  ],
+  "task": "Add up an order.",
+  "options": [
+    "--require-approval",
+    "all"
+  ],
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "12 * 19.99"
+          }
+        },
+        {
+          "name": "current_time",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "text": "Nothing could be run."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output": "Nothing could be run.",
+    "tool_results": [
+      {
+        "name": "calculator",
+        "is_error": true,
+        "content": "calculator did not run: approval denied (approval needs an interactive terminal)"
+      },
+      {
+        "name": "current_time",
+        "is_error": true,
+        "content": "current_time did not run: approval denied (approval needs an interactive terminal)"
+      }
+    ],
+    "approvals": [
+      false,
+      false
+    ],
+    "prompts": 0
+  }
+}

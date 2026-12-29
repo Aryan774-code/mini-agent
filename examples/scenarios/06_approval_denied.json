@@ -1,0 +1,61 @@
+{
+  "description": "add_note needs approval and the person answers no. The denial goes back to the model as an error result and the run still completes.",
+  "covers": [
+    "approval_denied",
+    "add_note"
+  ],
+  "task": "Note the first order.",
+  "options": [
+    "--require-approval",
+    "add_note"
+  ],
+  "answers": [
+    "n"
+  ],
+  "steps": [
+    {
+      "text": "Saving a note.",
+      "tool_calls": [
+        {
+          "name": "add_note",
+          "arguments": {
+            "text": "Check order 1041"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "list_notes",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "text": "The note was not saved: {{result:1}}"
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 3,
+    "output": "The note was not saved: add_note did not run: approval denied (by the user)",
+    "tool_results": [
+      {
+        "name": "add_note",
+        "is_error": true,
+        "content": "add_note did not run: approval denied (by the user)"
+      },
+      {
+        "name": "list_notes",
+        "is_error": false,
+        "content": "No notes yet."
+      }
+    ],
+    "approvals": [
+      false
+    ],
+    "prompts": 1
+  }
+}

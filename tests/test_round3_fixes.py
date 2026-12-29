@@ -19,6 +19,7 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 SANDBOX = str(EXAMPLES / "sandbox")
 BOM = b"\xef\xbb\xbf"
 BASE = ["run", "task", "--script", str(EXAMPLES / "demo.json"), "--sandbox", SANDBOX]
+_Tagged = Annotated[str, "0", ["extra", "metadata"]]
 
 
 # --- files written by Windows editors ------------------------------------------
@@ -141,3 +142,24 @@ def test_annotated_metadata_that_cannot_be_hashed_is_ignored() -> None:
         "type": "integer",
         "description": "Weight.",
     }
+
+
+def test_unhashable_annotated_metadata_inside_a_container_found_by_hypothesis() -> None:
+    # Failing input from tests/test_properties.py: list[Annotated[str, "0", [...]]].
+    # Looking the annotation up in a dict hashed the metadata.
+    inner = _Tagged
+    assert schema_for(list[inner]) == {  # type: ignore[valid-type]
+        "type": "array",
+        "items": {"type": "string", "description": "0"},
+    }
+    assert schema_for(dict[str, inner])["additionalProperties"] == {  # type: ignore[valid-type]
+        "type": "string",
+        "description": "0",
+    }
+
+    @tool
+    def tag(names: list[_Tagged]) -> str:
+        """Join names."""
+        return ",".join(names)
+
+    assert tag.invoke({"names": ["a", "b"]}) == "a,b"

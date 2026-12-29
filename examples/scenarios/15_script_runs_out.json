@@ -1,0 +1,34 @@
+{
+  "description": "The model fails on its second call (here: the script has no more steps). The run ends with model_error and exit code 1, and the result of the tool that did run is kept.",
+  "covers": [
+    "model_error"
+  ],
+  "task": "Start something.",
+  "steps": [
+    {
+      "text": "Starting.",
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "2 ** 10"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "exit_code": 1,
+    "stopped": "model_error",
+    "steps": 2,
+    "output": "Starting.",
+    "tool_results": [
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "1024"
+      }
+    ],
+    "error_matches": "ModelError: The script has no more steps"
+  }
+}

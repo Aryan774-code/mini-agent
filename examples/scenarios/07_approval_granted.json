@@ -1,0 +1,71 @@
+{
+  "description": "The same gated call, answered yes, runs. An invalid gated call is rejected without anyone being asked.",
+  "covers": [
+    "approval_granted",
+    "add_note"
+  ],
+  "task": "Note the first order.",
+  "options": [
+    "--require-approval",
+    "add_note"
+  ],
+  "answers": [
+    "yes"
+  ],
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "add_note",
+          "arguments": {
+            "text": "Check order 1041"
+          }
+        },
+        {
+          "name": "add_note",
+          "arguments": {
+            "note": "wrong argument name"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "list_notes",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "text": "Saved."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 3,
+    "output": "Saved.",
+    "tool_results": [
+      {
+        "name": "add_note",
+        "is_error": false,
+        "content": "Saved note 1."
+      },
+      {
+        "name": "add_note",
+        "is_error": true,
+        "content": "arguments: missing required argument 'text'"
+      },
+      {
+        "name": "list_notes",
+        "is_error": false,
+        "content": "1. Check order 1041"
+      }
+    ],
+    "approvals": [
+      true
+    ],
+    "prompts": 1
+  }
+}

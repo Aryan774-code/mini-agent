@@ -1,0 +1,36 @@
+{
+  "description": "One calculator call, and its result used in the final answer.",
+  "covers": [
+    "calculator"
+  ],
+  "task": "What do 40 gaskets at 0.85 come to?",
+  "steps": [
+    {
+      "text": "Multiplying.",
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "40 * 0.85"
+          }
+        }
+      ]
+    },
+    {
+      "text": "40 gaskets come to {{last_result}}."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output": "40 gaskets come to 34.0.",
+    "tool_results": [
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "34.0"
+      }
+    ]
+  }
+}

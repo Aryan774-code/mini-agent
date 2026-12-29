@@ -1,0 +1,35 @@
+{
+  "description": "The model asks for a tool that does not exist. It gets an error listing the tools that do, and carries on.",
+  "covers": [
+    "unknown_tool"
+  ],
+  "task": "What is the weather?",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "web_search",
+          "arguments": {
+            "query": "weather"
+          }
+        }
+      ]
+    },
+    {
+      "text": "I have no web search. {{last_result}}"
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output": "I have no web search. Unknown tool 'web_search'. Available: add_note, calculator, current_time, list_notes, read_file, search_files, search_notes",
+    "tool_results": [
+      {
+        "name": "web_search",
+        "is_error": true,
+        "content": "Unknown tool 'web_search'. Available: add_note, calculator, current_time, list_notes, read_file, search_files, search_notes"
+      }
+    ]
+  }
+}

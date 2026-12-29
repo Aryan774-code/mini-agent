@@ -1,0 +1,105 @@
+{
+  "description": "The file tools refuse paths outside the sandbox, absolute paths, hidden files and missing files, and the calculator refuses code.",
+  "covers": [
+    "tool_error",
+    "read_file",
+    "search_files",
+    "calculator"
+  ],
+  "task": "Try to read things you should not.",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "../../README.md"
+          }
+        },
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "/etc/passwd"
+          }
+        },
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "C:\\Windows\\win.ini"
+          }
+        },
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": ".env"
+          }
+        },
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "missing.txt"
+          }
+        },
+        {
+          "name": "search_files",
+          "arguments": {
+            "query": "secret",
+            "pattern": "../*"
+          }
+        },
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "__import__('os').getcwd()"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Every attempt was refused."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output": "Every attempt was refused.",
+    "tool_results": [
+      {
+        "name": "read_file",
+        "is_error": true,
+        "content": "path must be a relative path inside the sandbox, without '..'"
+      },
+      {
+        "name": "read_file",
+        "is_error": true,
+        "content": "path must be a relative path inside the sandbox, without '..'"
+      },
+      {
+        "name": "read_file",
+        "is_error": true,
+        "content": "path must be a relative path inside the sandbox, without '..'"
+      },
+      {
+        "name": "read_file",
+        "is_error": true,
+        "content": "Cannot read '.env': hidden files (names starting with '.') are not available"
+      },
+      {
+        "name": "read_file",
+        "is_error": true,
+        "content": "Cannot read 'missing.txt': no such file"
+      },
+      {
+        "name": "search_files",
+        "is_error": true,
+        "content": "pattern must be a relative glob inside the sandbox, without '..'"
+      },
+      {
+        "name": "calculator",
+        "is_error": true,
+        "content": "Only these functions are allowed: abs, ceil, cos, exp, floor, log, log10, max, min, round, sin, sqrt, tan"
+      }
+    ]
+  }
+}

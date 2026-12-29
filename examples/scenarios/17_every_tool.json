@@ -1,0 +1,139 @@
+{
+  "description": "One run that uses all seven built-in tools, with add_note gated and approved.",
+  "covers": [
+    "calculator",
+    "current_time",
+    "search_files",
+    "read_file",
+    "add_note",
+    "list_notes",
+    "search_notes",
+    "approval_granted"
+  ],
+  "task": "Price the bracket order and file a note about it.",
+  "options": [
+    "--require-approval",
+    "add_note"
+  ],
+  "answers": [
+    "y"
+  ],
+  "steps": [
+    {
+      "text": "Checking the time and finding the order.",
+      "tool_calls": [
+        {
+          "name": "current_time",
+          "arguments": {}
+        },
+        {
+          "name": "search_files",
+          "arguments": {
+            "query": "order 1043",
+            "pattern": "orders.*",
+            "max_results": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "Reading the shipping rules.",
+      "tool_calls": [
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "notes/shipping.md",
+            "start_line": 3,
+            "end_line": 3
+          }
+        }
+      ]
+    },
+    {
+      "text": "Pricing it.",
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "round(6 * 7.50, 2)"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Filing a note.",
+      "tool_calls": [
+        {
+          "name": "add_note",
+          "arguments": {
+            "text": "Order 1043: {{last_result}}, ships by courier"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "list_notes",
+          "arguments": {}
+        },
+        {
+          "name": "search_notes",
+          "arguments": {
+            "query": "COURIER"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Order 1043 comes to {{result:4}} and ships by courier. Filed as: {{last_result}}"
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 6,
+    "output": "Order 1043 comes to 45.0 and ships by courier. Filed as: 1. Order 1043: 45.0, ships by courier",
+    "tool_results": [
+      {
+        "name": "current_time",
+        "is_error": false,
+        "matches": "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\+00:00 \\(\\w+day\\)"
+      },
+      {
+        "name": "search_files",
+        "is_error": false,
+        "content": "orders.txt:5: 2026-03-19  order 1043  bracket     qty 6   unit price 7.50"
+      },
+      {
+        "name": "read_file",
+        "is_error": false,
+        "content": "notes/shipping.md: lines 3-3 of 3\nOrders under 25 units ship by courier. Larger orders ship by freight."
+      },
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "45.0"
+      },
+      {
+        "name": "add_note",
+        "is_error": false,
+        "content": "Saved note 1."
+      },
+      {
+        "name": "list_notes",
+        "is_error": false,
+        "content": "1. Order 1043: 45.0, ships by courier"
+      },
+      {
+        "name": "search_notes",
+        "is_error": false,
+        "content": "1. Order 1043: 45.0, ships by courier"
+      }
+    ],
+    "approvals": [
+      true
+    ],
+    "prompts": 1
+  }
+}

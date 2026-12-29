@@ -1,0 +1,103 @@
+{
+  "description": "add_note twice, then list_notes and search_notes, including a search with no match and an empty note.",
+  "covers": [
+    "add_note",
+    "list_notes",
+    "search_notes",
+    "tool_error"
+  ],
+  "task": "Keep notes on the shipping rules.",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "add_note",
+          "arguments": {
+            "text": "Orders under 25 units ship by courier."
+          }
+        },
+        {
+          "name": "add_note",
+          "arguments": {
+            "text": "  Larger orders ship by FREIGHT.  "
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "list_notes",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "search_notes",
+          "arguments": {
+            "query": "freight"
+          }
+        },
+        {
+          "name": "search_notes",
+          "arguments": {
+            "query": "pallet"
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "add_note",
+          "arguments": {
+            "text": "   "
+          }
+        }
+      ]
+    },
+    {
+      "text": "Two notes saved. The freight rule is: {{result:4}}"
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 5,
+    "output": "Two notes saved. The freight rule is: 2. Larger orders ship by FREIGHT.",
+    "tool_results": [
+      {
+        "name": "add_note",
+        "is_error": false,
+        "content": "Saved note 1."
+      },
+      {
+        "name": "add_note",
+        "is_error": false,
+        "content": "Saved note 2."
+      },
+      {
+        "name": "list_notes",
+        "is_error": false,
+        "content": "1. Orders under 25 units ship by courier.\n2. Larger orders ship by FREIGHT."
+      },
+      {
+        "name": "search_notes",
+        "is_error": false,
+        "content": "2. Larger orders ship by FREIGHT."
+      },
+      {
+        "name": "search_notes",
+        "is_error": false,
+        "content": "No notes match 'pallet'."
+      },
+      {
+        "name": "add_note",
+        "is_error": true,
+        "content": "A note cannot be empty"
+      }
+    ]
+  }
+}

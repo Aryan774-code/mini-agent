@@ -1,0 +1,53 @@
+{
+  "description": "A tool fails; the error is sent back to the model, which reads it and corrects the call.",
+  "covers": [
+    "tool_error",
+    "calculator"
+  ],
+  "task": "What is a quarter as a decimal?",
+  "steps": [
+    {
+      "text": "Dividing.",
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "1 / 0"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The tool said: {{last_result}}. Trying again with the right divisor.",
+      "tool_calls": [
+        {
+          "name": "calculator",
+          "arguments": {
+            "expression": "1 / 4"
+          }
+        }
+      ]
+    },
+    {
+      "text": "First attempt: {{result:1}}. Corrected answer: {{result:2}}."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 3,
+    "output": "First attempt: Division by zero. Corrected answer: 0.25.",
+    "tool_results": [
+      {
+        "name": "calculator",
+        "is_error": true,
+        "content": "Division by zero"
+      },
+      {
+        "name": "calculator",
+        "is_error": false,
+        "content": "0.25"
+      }
+    ]
+  }
+}
