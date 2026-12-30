@@ -1,5 +1,22 @@
 # Changelog
 
+## Next release
+
+### Security
+
+- **Programs started by `search_documents` and `extract_invoice` no longer see your other
+  secrets.** Only `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` were held back, so
+  variables such as `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY` or `GITHUB_TOKEN` reached
+  the program. It now gets a short list of variables that programs need to start, and
+  nothing else.
+
+### Added
+
+- `make_search_documents(..., environment=[...])` and `make_extract_invoice(...,
+  environment=[...])` name further variables to hand over. You need this if the program
+  you configured reads its settings from the environment, for example docuquery's
+  `DOCUQUERY_EMBEDDINGS_API_KEY` for a hybrid search, or a proxy address.
+
 ## 0.4.0 - 2026-12-29
 
 This version makes mini-agent usable from other programs. Installed without extras and

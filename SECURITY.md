@@ -61,7 +61,8 @@ These are tested behaviours, not promises of a hardened product.
   output, but not anything those programs start themselves.
 - **What the optional tools' programs do.** `search_documents` and `extract_invoice` run
   docuquery and invoice-extractor with your permissions. mini-agent passes them an
-  argument list (no shell), no standard input and no API credentials, and
+  argument list (no shell), no standard input and only the environment variables a
+  program needs to start, so no API credentials unless your code names one, and
   `extract_invoice` checks that the file is inside its folder first; what the programs
   then do with their input is up to them.
 - **`--approve allow` approves everything that needs approval**, without asking. Use it
