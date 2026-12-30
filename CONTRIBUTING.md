@@ -68,7 +68,8 @@ sandboxing. Please open an issue before starting anything large.
 ## Releases
 
 Maintainer only. Set `__version__` in `src/mini_agent/__init__.py`, close the changelog
-section with the date, and push a tag `vX.Y.Z` that matches. The release workflow checks
-the tag against the version, builds the wheel and source archive, and publishes them on
+section with the date, and push a tag `vX.Y.Z` that matches. The release workflow runs
+the whole test workflow on the tag, stops if anything fails, checks the tag against the
+version, builds the wheel and source archive, and publishes them on
 the GitHub Releases page with that changelog section as the notes. Nothing is uploaded
 to PyPI.
