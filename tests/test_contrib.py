@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FAKES = ROOT / "examples" / "scenarios" / "fakes"
 DOCS = FAKES / "docs"
 INVOICES = FAKES / "invoices"
+INDEX = FAKES / "indexes" / "handbook.json"
 FAKE_DOCUQUERY = [sys.executable, str(FAKES / "fake_docuquery.py")]
 FAKE_EXTRACT = [sys.executable, str(FAKES / "fake_invoice_extract.py")]
 posix_only = pytest.mark.skipif(os.name == "nt", reason="a script cannot be put on PATH as a program")
@@ -94,6 +95,47 @@ def test_the_query_is_one_argument_after_a_double_dash(
     # The key and token are not handed on; the address is not a secret.
     assert seen["secrets"] == ["ANTHROPIC_BASE_URL"]
     assert started_with(search.invoke({"query": "x", "top_k": -3}))["argv"][3] == "1"
+
+
+def test_a_configured_index_is_passed_as_the_index_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index = tmp_path / "elsewhere" / "index.json"
+    search = make_search_documents(tmp_path, program=echo_arguments(tmp_path), index_path=index)
+    seen = started_with(search.invoke({"query": "--index /etc/passwd"}))
+    assert seen["argv"] == ["search", "--json", "--top-k", "5", "--index", str(index), "--", "--index /etc/passwd"]
+    assert Path(seen["cwd"]) == tmp_path.resolve()
+
+    # A relative path means what it meant where the tool was made, not in the index directory.
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    search = make_search_documents(tmp_path, program=echo_arguments(tmp_path), index_path="out/index.json")
+    monkeypatch.chdir(tmp_path)
+    seen = started_with(search.invoke({"query": "q"}))
+    assert seen["argv"][4:6] == ["--index", str((tmp_path / "work" / "out" / "index.json").resolve())]
+    for empty in ("", "  "):
+        with pytest.raises(ValueError, match="index path must not be empty"):
+            make_search_documents(tmp_path, index_path=empty)
+
+
+def test_search_documents_uses_the_configured_index_and_not_the_default_place(tmp_path: Path) -> None:
+    # tmp_path holds no documents: only the index leads to the handbook.
+    assert make_search_documents(tmp_path, program=FAKE_DOCUQUERY).invoke({"query": "rollback"}) == (
+        "No passages matched 'rollback'."
+    )
+    search = make_search_documents(tmp_path, program=FAKE_DOCUQUERY, index_path=INDEX)
+    assert search.invoke({"query": "rollback minutes", "top_k": 1}).startswith(
+        "[1] handbook.md:5-6 (score 3.000)\n    To roll back a release"
+    )
+
+
+def test_an_index_that_is_missing_is_a_tool_error_without_its_location(tmp_path: Path) -> None:
+    search = make_search_documents(tmp_path, program=FAKE_DOCUQUERY, index_path=tmp_path / "gone.json")
+    with pytest.raises(ToolError) as caught:
+        search.invoke({"query": "q"})
+    assert str(caught.value) == (
+        "docuquery search failed (exit code 2): error: the index <index> is missing or cannot be read"
+    )
 
 
 def test_search_documents_refuses_unusable_queries_without_starting_anything(tmp_path: Path) -> None:
@@ -279,10 +321,154 @@ def test_extract_invoice_returns_the_invoice_and_what_the_program_said() -> None
     extract = make_extract_invoice(INVOICES, program=FAKE_EXTRACT)
     assert extract.name == "extract_invoice" and extract.requires_approval
     answer = json.loads(extract.invoke({"path": "acme-1041.txt"}))
+    assert sorted(answer) == ["invoice", "messages"]
     assert answer["invoice"]["invoice_number"] == "INV-1041" and answer["invoice"]["total"] == 239.88
     assert answer["messages"] == ["1 invoice(s) processed, 0 with warnings"]
-    with pytest.raises(ToolError, match=r"No invoice could be extracted from 'readme.txt' \(exit code 3\)"):
-        extract.invoke({"path": "readme.txt"})
+    # Not an invoice, but readable: the fields are null and the warnings say so.
+    answer = json.loads(extract.invoke({"path": "readme.txt"}))
+    assert answer["invoice"]["total"] is None and len(answer["invoice"]["warnings"]) == 6
+
+
+def test_extract_invoice_runs_the_promised_command_line(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    body = "print(json.dumps({'status': 'ok', 'invoices': [{'argv': sys.argv[1:]}], 'failures': []}))\n"
+    target = str((tmp_path / "a.txt").resolve())
+    extract = make_extract_invoice(tmp_path, program=program(tmp_path, body), requires_approval=False)
+    assert json.loads(extract.invoke({"path": "a.txt"}))["invoice"]["argv"] == [target, "--json"]
+    extract = make_extract_invoice(
+        tmp_path, program=program(tmp_path, body), requires_approval=False, extra_args=["--dayfirst"]
+    )
+    assert json.loads(extract.invoke({"path": "a.txt"}))["invoice"]["argv"] == ["--dayfirst", target, "--json"]
+
+
+def envelope(status: str, code: int, **parts: Any) -> str:
+    """A stand-in body that prints the promised object with ``status`` and exits with ``code``."""
+    data = {"schema_version": 1, "tool": "invoice-extractor", "tool_version": "0.4.0", "status": status,
+            "input": "x", "summary": {}, "invoices": [], "failures": [], "error": None, **parts}  # fmt: skip
+    return f"print({json.dumps(data)!r}.replace('FOLDER', os.getcwd()))\nsys.exit({code})\n"
+
+
+def test_a_partial_result_goes_to_the_model_with_its_failures(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    failure = {"source": "b.txt", "kind": "too_large", "reason": "FOLDER/b.txt is 1,501 bytes; the limit is 1,000"}
+    body = envelope("partial", 3, invoices=[{"invoice_number": "P1"}], failures=[failure])
+    registry = ToolRegistry([make_extract_invoice(tmp_path, program=program(tmp_path, body), requires_approval=False)])
+    result = registry.execute(ToolCall("c1", "extract_invoice", {"path": "a.txt"}))
+    assert not result.is_error
+    assert json.loads(result.content) == {
+        "status": "partial",
+        "invoice": {"invoice_number": "P1"},
+        "failures": [
+            {"source": "b.txt", "kind": "too_large", "reason": "<folder>/b.txt is 1,501 bytes; the limit is 1,000"}
+        ],
+    }
+    assert str(tmp_path.resolve()) not in result.content
+
+
+def test_the_stand_in_reports_a_partial_folder_as_the_contract_says(tmp_path: Path) -> None:
+    # Not something extract_invoice asks for (it passes one file); this pins the stand-in's shape.
+    (tmp_path / "good.txt").write_text("Invoice number: G1\nTotal: 5\n", encoding="utf-8")
+    (tmp_path / "bad.txt").write_bytes(b"\xff\xfe\x00")
+    output = run_program([*FAKE_EXTRACT, str(tmp_path), "--json"])
+    data = json.loads(output.stdout)
+    assert output.returncode == 3 and data["status"] == "partial" and data["error"] is None
+    assert sorted(data) == ["error", "failures", "input", "invoices", "schema_version", "status", "summary",
+                            "tool", "tool_version"]  # fmt: skip
+    assert data["summary"] == {"files": 2, "extracted": 1, "failed": 1, "with_warnings": 1}
+    assert [invoice["invoice_number"] for invoice in data["invoices"]] == ["G1"]
+    assert data["failures"] == [
+        {"source": "bad.txt", "kind": "unreadable", "reason": "the file cannot be read as text"}
+    ]
+    missing = run_program([*FAKE_EXTRACT, str(tmp_path / "gone"), "--json"])
+    assert missing.returncode == 4 and json.loads(missing.stdout)["status"] == "error"
+    usage = run_program([*FAKE_EXTRACT, str(tmp_path), "--no-such-option"])
+    assert usage.returncode == 2 and usage.stdout == ""
+    old = run_program([*FAKE_EXTRACT, "--format", "json", str(tmp_path / "good.txt")])
+    assert old.returncode == 0 and json.loads(old.stdout)[0]["invoice_number"] == "G1"
+
+
+def test_an_error_status_is_a_tool_error_that_says_why(tmp_path: Path) -> None:
+    extract = make_extract_invoice(INVOICES, program=FAKE_EXTRACT, requires_approval=False)
+    with pytest.raises(ToolError) as caught:
+        extract.invoke({"path": "packing-list.md"})
+    assert str(caught.value) == (
+        "No invoice could be extracted from 'packing-list.md' (exit code 4): "
+        "no invoice could be extracted from <folder>/packing-list.md; failures: "
+        '[{"source": "packing-list.md", "kind": "unsupported", "reason": ".md files are not supported"}]'
+    )
+
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    for number, (body, message) in enumerate(
+        [
+            (envelope("error", 4, error="No such file or directory: FOLDER/a.txt"),
+             r"No invoice could be extracted from 'a.txt' \(exit code 4\): No such file or directory: <folder>/a.txt$"),
+            # The status decides, even beside an invoice or a zero exit code.
+            (envelope("error", 0, invoices=[{"invoice_number": "X"}]),
+             r"No invoice could be extracted from 'a.txt' \(exit code 0\)$"),
+            (envelope("partial", 3, failures=[{"source": "a.txt", "kind": "unreadable", "reason": "r"}]),
+             r"No invoice could be extracted from 'a.txt' \(exit code 3\): failures: \[\{"),
+        ]
+    ):  # fmt: skip
+        extract = make_extract_invoice(
+            tmp_path, program=program(tmp_path, body, f"e{number}.py"), requires_approval=False
+        )
+        with pytest.raises(ToolError, match=message) as caught:
+            extract.invoke({"path": "a.txt"})
+        assert str(tmp_path.resolve()) not in str(caught.value)
+
+
+def test_ok_with_exit_code_1_is_still_an_answer(tmp_path: Path) -> None:
+    # --strict exits with 1 when an invoice has warnings; the status is still ok.
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    body = envelope("ok", 1, invoices=[{"invoice_number": "S1", "warnings": ["total was not found"]}])
+    extract = make_extract_invoice(tmp_path, program=program(tmp_path, body), requires_approval=False)
+    assert json.loads(extract.invoke({"path": "a.txt"})) == {
+        "invoice": {"invoice_number": "S1", "warnings": ["total was not found"]}
+    }
+
+
+OLD_PROGRAM = (
+    "import argparse\n"
+    "open(LOG, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+    "parser = argparse.ArgumentParser(prog='invoice-extract')\n"
+    "parser.add_argument('path')\n"
+    "parser.add_argument('--format', choices=['json', 'csv'], default='json')\n"
+    "parser.parse_args()\n"
+    "print(json.dumps([{'invoice_number': 'OLD-1'}]))\n"
+)
+
+
+def test_an_older_program_without_the_json_flag_is_run_the_old_way(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    log = tmp_path / "runs.log"
+    extract = make_extract_invoice(
+        tmp_path, program=program(tmp_path, f"LOG = {str(log)!r}\n" + OLD_PROGRAM), requires_approval=False
+    )
+    assert json.loads(extract.invoke({"path": "a.txt"})) == {"invoice": {"invoice_number": "OLD-1"}}
+    target = str((tmp_path / "a.txt").resolve())
+    runs = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert runs == [[target, "--json"], ["--format", "json", target]]
+
+
+def test_only_a_rejected_json_flag_leads_to_the_old_form(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    log = tmp_path / "runs.log"
+    count = f"open({str(log)!r}, 'a').write('run\\n')\n"
+    for number, complaint in enumerate(
+        [
+            "error: unrecognized arguments: --max-bytes",  # another option is unknown
+            "error: argument --max-bytes: invalid int value: 'x' (given with --json)",  # --json is known
+            "error: --json cannot be combined with --format csv",
+        ]
+    ):
+        log.write_text("", encoding="utf-8")
+        body = count + f"sys.stderr.write({complaint + chr(10)!r}); sys.exit(2)\n"
+        extract = make_extract_invoice(
+            tmp_path, program=program(tmp_path, body, f"u{number}.py"), requires_approval=False
+        )
+        with pytest.raises(ToolError, match=r"invoice extraction failed \(exit code 2\): error: "):
+            extract.invoke({"path": "a.txt"})
+        assert log.read_text(encoding="utf-8") == "run\n", complaint
 
 
 def test_extract_invoice_goes_through_approval_and_starts_nothing_when_denied(tmp_path: Path) -> None:
@@ -309,7 +495,7 @@ def test_extract_invoice_gets_the_real_path_as_one_argument(tmp_path: Path) -> N
     body = "print(json.dumps({'invoices': [{'argv': sys.argv[1:], 'cwd': os.getcwd()}]}))\n"
     extract = make_extract_invoice(folder, program=program(tmp_path, body), requires_approval=False)
     seen = json.loads(extract.invoke({"path": "sub/a b; $(id).txt"}))["invoice"]
-    assert seen["argv"] == ["--format", "json", str((folder / "sub" / "a b; $(id).txt").resolve())]
+    assert seen["argv"] == [str((folder / "sub" / "a b; $(id).txt").resolve()), "--json"]
     assert Path(seen["cwd"]) == folder.resolve()
 
 
@@ -399,7 +585,7 @@ def test_extract_invoice_reads_the_shapes_it_might_be_given(
 
 def test_a_failed_extraction_says_why_without_the_folder_location(tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_text("x", encoding="utf-8")
-    body = "sys.stderr.write(f'error: cannot read {sys.argv[-1]}\\n'); sys.exit(1)\n"
+    body = "sys.stderr.write(f'error: cannot read {sys.argv[1]}\\n'); sys.exit(1)\n"
     extract = make_extract_invoice(tmp_path, program=program(tmp_path, body), requires_approval=False)
     with pytest.raises(ToolError) as caught:
         extract.invoke({"path": "a.txt"})
@@ -433,6 +619,8 @@ def test_the_tools_are_not_registered_unless_asked_for(capsys: pytest.CaptureFix
     [
         (["--docuquery-program", "docuquery"], "--docuquery-program needs --docuquery-dir"),
         (["--invoice-program", "x"], "--invoice-program needs --invoice-dir"),
+        (["--docuquery-index", "index.json"], "--docuquery-index needs --docuquery-dir"),
+        (["--docuquery-dir", ".", "--docuquery-index", ""], "index path must not be empty"),
         (["--docuquery-dir", "no-such-dir-here"], "Document index directory does not exist"),
         (["--invoice-dir", "no-such-dir-here"], "Invoice folder does not exist"),
         (["--docuquery-dir", ".", "--docuquery-program", '["python", 3]'], "non-empty JSON list of strings"),
@@ -473,3 +661,20 @@ def test_cli_run_with_both_tools_and_the_allow_policy(capsys: pytest.CaptureFixt
     search, extract = json.loads(capsys.readouterr().out)["tool_calls"]
     assert extract["approved"] is True and extract["is_error"] is False
     assert json.loads(extract["content"])["invoice"]["vendor"] == "ACME Fasteners Ltd."
+
+
+def test_cli_docuquery_index_reaches_the_program(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    script = tmp_path / "script.json"
+    script.write_text(
+        json.dumps({"steps": [
+            {"tool_calls": [{"name": "search_documents", "arguments": {"query": "rollback", "top_k": 1}}]},
+            {"text": "done"},
+        ]}),
+        encoding="utf-8",
+    )  # fmt: skip
+    base = ["run", "t", "--script", str(script), "--sandbox", str(tmp_path), "--json",
+            "--docuquery-dir", str(tmp_path), "--docuquery-program", json.dumps(FAKE_DOCUQUERY)]  # fmt: skip
+    assert main(base) == 0
+    assert json.loads(capsys.readouterr().out)["tool_calls"][0]["content"] == "No passages matched 'rollback'."
+    assert main([*base, "--docuquery-index", str(INDEX)]) == 0
+    assert json.loads(capsys.readouterr().out)["tool_calls"][0]["content"].startswith("[1] handbook.md:5-6")

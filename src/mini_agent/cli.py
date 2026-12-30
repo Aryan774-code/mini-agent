@@ -52,6 +52,13 @@ def build_parser() -> argparse.ArgumentParser:
             "(the directory 'docuquery index' was run in). Off by default.",
         )
         sub.add_argument(
+            "--docuquery-index",
+            metavar="PATH",
+            help="Index file search_documents searches, passed to the program as '--index PATH' "
+            "(default: docuquery's own default, inside DIR). A relative PATH is taken from the "
+            "current directory. Needs --docuquery-dir.",
+        )
+        sub.add_argument(
             "--docuquery-program",
             metavar="PROGRAM",
             help="Program search_documents runs (default: docuquery, found on PATH). A JSON "
@@ -160,7 +167,11 @@ def _build_registry(args: argparse.Namespace) -> ToolRegistry:
     registry = default_registry(
         args.sandbox, notes_path=args.notes, include_hidden=args.include_hidden
     )
-    for option, needs in (("docuquery_program", "docuquery_dir"), ("invoice_program", "invoice_dir")):
+    for option, needs in (
+        ("docuquery_program", "docuquery_dir"),
+        ("docuquery_index", "docuquery_dir"),
+        ("invoice_program", "invoice_dir"),
+    ):
         if getattr(args, option) is not None and getattr(args, needs) is None:
             first, second = (f"--{name.replace('_', '-')}" for name in (option, needs))
             raise ValueError(f"{first} needs {second}")
@@ -169,7 +180,9 @@ def _build_registry(args: argparse.Namespace) -> ToolRegistry:
 
         registry.register(
             make_search_documents(
-                args.docuquery_dir, program=_program(args.docuquery_program) or "docuquery"
+                args.docuquery_dir,
+                program=_program(args.docuquery_program) or "docuquery",
+                index_path=args.docuquery_index,
             )
         )
     if args.invoice_dir is not None:

@@ -1,5 +1,5 @@
 {
-  "description": "The optional extract_invoice tool runs an invoice-extractor stand-in on a file in the allowed folder, once the approval policy allows it. A path outside the folder is refused, and a file the extractor cannot read comes back as an error.",
+  "description": "The optional extract_invoice tool runs an invoice-extractor stand-in as 'invoice-extract FILE --json' on a file in the allowed folder, once the approval policy allows it. A path outside the folder is refused, and a file the extractor reports with status 'error' (exit code 4) comes back as a tool error that carries the program's reason and its list of failures.",
   "covers": [
     "extract_invoice",
     "contrib_tool",
@@ -36,7 +36,7 @@
         {
           "name": "extract_invoice",
           "arguments": {
-            "path": "readme.txt"
+            "path": "packing-list.md"
           }
         }
       ]
@@ -64,7 +64,7 @@
       {
         "name": "extract_invoice",
         "is_error": true,
-        "content": "No invoice could be extracted from 'readme.txt' (exit code 3): [{\"source\": \"readme.txt\", \"reason\": \"no invoice number was found\"}]"
+        "content": "No invoice could be extracted from 'packing-list.md' (exit code 4): no invoice could be extracted from <folder>/packing-list.md; failures: [{\"source\": \"packing-list.md\", \"kind\": \"unsupported\", \"reason\": \".md files are not supported\"}]"
       }
     ],
     "approvals": [

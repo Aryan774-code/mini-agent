@@ -1,0 +1,4 @@
+{
+  "note": "A stand-in for a docuquery index file, read only by fake_docuquery.py: it names the folder to search, relative to this file.",
+  "root": "../docs"
+}

@@ -263,6 +263,15 @@ mini-agent run "What is 17 * 23?" --model anthropic --base-url http://127.0.0.1:
   by the official `anthropic` SDK. Current SDK releases send the key as
   `Authorization: Bearer <key>`; older ones sent it as `x-api-key`. A gateway should
   accept both.
+- **Errors from the address** end the run with `stop_reason: "model_error"` and exit
+  code 1; `error` says which kind. A 401 is `The API rejected the credentials in
+  ANTHROPIC_API_KEY.` A 403 is a different thing, a key that was accepted asking for
+  something it may not have, and reads `The API did not permit the request (HTTP 403
+  permission_error): ` followed by the server's own message, for example a gateway's
+  `Model 'claude-sonnet-5-6' is not offered by this gateway`. That message is put on one
+  line and cut to 300 characters. (0.4.0 reported a 403 with the 401 sentence.)
+- **The key is never printed.** If a server repeats the key in a message that is passed
+  on (a 400 or a 403), it is replaced with `[removed]`.
 - **This has been tested only against a local stub** that speaks the Messages format,
   on `127.0.0.1`, with the real SDK. It has not been run against the live API or
   against llm-gateway.
@@ -276,10 +285,16 @@ them.
 | Tool | Turned on by | Runs |
 |---|---|---|
 | `search_documents(query, top_k=5)` | `--docuquery-dir DIR`, or `mini_agent.contrib.make_search_documents(DIR)` | `docuquery search --json --top-k N -- QUERY`, started in `DIR` |
-| `extract_invoice(path)` | `--invoice-dir DIR`, or `mini_agent.contrib.make_extract_invoice(DIR)` | `invoice-extract --format json FILE` for a file inside `DIR` |
+| `extract_invoice(path)` | `--invoice-dir DIR`, or `mini_agent.contrib.make_extract_invoice(DIR)` | `invoice-extract FILE --json` for a file inside `DIR` |
 
 `DIR` for `search_documents` is the directory `docuquery index` was run in, the one that
-holds `.docuquery/`. `--docuquery-program` and `--invoice-program` name a different
+holds `.docuquery/`. For an index kept somewhere else, add `--docuquery-index PATH`
+(in Python, `make_search_documents(DIR, index_path=PATH)`): the tool then runs
+`docuquery search --json --top-k N --index PATH -- QUERY`, still started in `DIR`. A
+relative `PATH` is taken from the directory mini-agent was started in and handed on as
+an absolute path. Whether the file exists is left to docuquery, so an index that is
+missing is a tool error on each search, not an error when mini-agent starts.
+`--docuquery-program` and `--invoice-program` name a different
 program: a name on `PATH`, a path, or a JSON list that also gives the first arguments,
 such as `'["python", "-m", "docuquery"]'`.
 
@@ -305,7 +320,8 @@ What comes back to the model is cut to the registry's usual 4,000 characters.
 
 **What these tools expect of the other programs.** They were written against what those
 projects document and promise, and are tested here only with stand-in programs
-(`examples/scenarios/fakes/`), not with the real ones:
+(`examples/scenarios/fakes/`), not with the real ones. The stand-ins print the keys and
+use the exit codes those projects' integration pages promise:
 
 - `docuquery search --json` prints JSON holding a list of passages, either at the top
   level or under `results` (also accepted: `passages`, `hits`, `matches`, `chunks`,
@@ -313,11 +329,31 @@ projects document and promise, and are tested here only with stand-in programs
   `document`), a line range (`start_line` and `end_line`, `line_start` and `line_end`,
   or `lines`), a `score`, and its text (`text`, `snippet`, `passage`, `content` or
   `preview`). JSON in another shape is handed to the model as it is.
-- `invoice-extract --format json FILE` prints JSON holding the invoice: a list of
-  invoices (as version 0.3.0 does), or an object with them under `invoices`. Files that
-  failed may be listed under `failures`. What the program writes to standard error
-  (warnings, the summary line) is passed on to the model under `messages`.
-- A non-zero exit code is an error only when no passage or invoice came back.
+- `invoice-extract FILE --json` prints one JSON object with `status`, `invoices`,
+  `failures` and `error`, and exits with 0 (`ok`), 3 (`partial`), 4 (`error`) or 2 (bad
+  usage, no JSON), as invoice-extractor's integration page promises for 0.4.x. The tool
+  goes by `status`:
+
+  | `status` | Exit code | What the model gets |
+  |---|---|---|
+  | `ok` | 0 (1 with `--strict`) | `{"invoice": {...}, "messages": [...]}` |
+  | `partial` | 3 | The same, with `"status": "partial"` and the program's `"failures"` list (`source`, `kind`, `reason`). Not a tool error. |
+  | `error` | 4 | A tool error: `No invoice could be extracted from 'FILE' (exit code 4): ...` with the program's `error` text and its failures |
+  | (no JSON) | 2 or any other | A tool error: `invoice extraction failed (exit code N): ...` with the end of standard error |
+
+  The tool passes one file, for which invoice-extractor reports `ok` or `error`;
+  `partial` belongs to folders and is handled in case it is reported. `invoice` is the
+  first entry of `invoices`. What the program writes to standard error (the summary
+  line, warnings) is passed on under `messages`, as before.
+- **Older installs.** If the program rejects `--json` as an option it does not know
+  (it exits with an error, prints nothing on standard output and names `--json` in an
+  "unrecognized arguments", "unknown option" or "no such option" message), the tool runs
+  it once more as `invoice-extract --format json FILE`, the output of invoice-extractor
+  0.3.0: a bare list of invoices. No other failure leads to the older form.
+  mini-agent 0.4.0 always ran that older form.
+- JSON in the other shapes 0.4.0 accepted (a bare list, or an object with the invoices
+  under `invoices`, `results` or `documents` and no `status`) is still read.
+- For `search_documents`, a non-zero exit code is an error only when no passage came back.
 
 Limits: a program that the started program itself starts is not stopped with it, and
 the folder check is a path check made just before the program runs, not an operating

@@ -1,0 +1,47 @@
+{
+  "description": "search_documents with --docuquery-index: the index file is passed to the docuquery stand-in as '--index PATH', so the passages come from the handbook that index names and not from the directory the program is started in, which here is the sandbox.",
+  "covers": [
+    "search_documents",
+    "contrib_tool",
+    "docuquery_index"
+  ],
+  "task": "How long are audit logs kept?",
+  "options": [
+    "--docuquery-dir",
+    "{sandbox}",
+    "--docuquery-index",
+    "{fakes}/indexes/handbook.json",
+    "--docuquery-program",
+    "[\"{python}\", \"{fakes}/fake_docuquery.py\"]"
+  ],
+  "steps": [
+    {
+      "text": "Searching the handbook.",
+      "tool_calls": [
+        {
+          "name": "search_documents",
+          "arguments": {
+            "query": "audit logs kept",
+            "top_k": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "Audit logs are kept for one year (handbook.md, lines 10-11)."
+    }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "stopped": "completed",
+    "steps": 2,
+    "output": "Audit logs are kept for one year (handbook.md, lines 10-11).",
+    "tool_results": [
+      {
+        "name": "search_documents",
+        "is_error": false,
+        "content": "[1] handbook.md:10-11 (score 5.000)\n    Application logs are kept for fourteen days in the central log store. Audit logs are kept for one year."
+      }
+    ]
+  }
+}

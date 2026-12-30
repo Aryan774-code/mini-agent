@@ -231,8 +231,9 @@ PASS  17_every_tool.json
 PASS  18_search_documents.json
 PASS  19_extract_invoice.json
 PASS  20_extract_invoice_denied.json
+PASS  21_search_documents_index.json
 
-20 of 20 scenarios passed
+21 of 21 scenarios passed
 ```
 
 ## 8. Write a tool of your own

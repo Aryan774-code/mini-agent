@@ -76,25 +76,43 @@ def make_search_documents(
     timeout: float = 30.0,
     max_output_bytes: int = 200_000,
     extra_args: Sequence[str] = (),
+    index_path: str | Path | None = None,
 ) -> Tool:
     """Create a ``search_documents`` tool that runs ``docuquery search --json``.
 
     Args:
-        index_dir: The directory ``docuquery index`` was run in, which holds
-            its ``.docuquery`` folder. The program is started there.
+        index_dir: The directory the program is started in. Without
+            ``index_path`` it must be the one ``docuquery index`` was run in,
+            which holds its ``.docuquery`` folder.
         program: The program to run: a name on ``PATH``, a path, or a list
             such as ``[sys.executable, "-m", "docuquery"]``.
         timeout: Seconds after which the program is stopped.
         max_output_bytes: The program is stopped if it prints more than this.
         extra_args: Extra arguments put before the query on every call.
+        index_path: The index file to search, passed to the program as
+            ``--index PATH``, for an index that is not in docuquery's default
+            place. A relative path is taken from the current directory when
+            this function is called, not from ``index_dir``. Whether the file
+            exists is left to the program, each time it runs.
 
     Raises:
-        ValueError: if ``index_dir`` is not an existing directory.
+        ValueError: if ``index_dir`` is not an existing directory, or
+            ``index_path`` is empty.
     """
     directory = Path(index_dir).resolve()
     if not directory.is_dir():
         raise ValueError(f"Document index directory does not exist: {index_dir}")
     fixed = [str(item) for item in extra_args]
+    index: str | None = None
+    if index_path is not None:
+        if not str(index_path).strip():
+            raise ValueError("The document index path must not be empty")
+        index = str(Path(index_path).resolve())
+        fixed = ["--index", index, *fixed]
+
+    def scrub(text: str) -> str:
+        """Keep the index's location on this machine out of what the model sees."""
+        return text.replace(index, "<index>") if index else text
 
     @tool
     def search_documents(query: str, top_k: int = 5) -> str:
@@ -122,7 +140,7 @@ def make_search_documents(
         try:
             data = json.loads(result.stdout)
         except (ValueError, RecursionError) as exc:
-            detail = result.error_text() or "it printed no JSON"
+            detail = scrub(result.error_text()) or "it printed no JSON"
             raise ToolError(
                 f"docuquery search failed (exit code {result.returncode}): {detail}"
             ) from exc
@@ -131,6 +149,7 @@ def make_search_documents(
             detail = result.error_text()
             if isinstance(data, Mapping) and isinstance(data.get("error"), str):
                 detail = data["error"]
+            detail = scrub(detail)
             raise ToolError(
                 f"docuquery search failed (exit code {result.returncode})"
                 + (f": {detail}" if detail else "")

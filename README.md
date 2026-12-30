@@ -188,12 +188,12 @@ stub client or a stub server on `127.0.0.1`.
 
 ## How well it works
 
-The repository has 20 scripted end-to-end scenarios in `examples/scenarios/`. Each is run
+The repository has 21 scripted end-to-end scenarios in `examples/scenarios/`. Each is run
 through the real command line with the real built-in tools, and its exit code, final
 answer, every tool result and every approval decision are compared with what the file
 says must happen. Together they cover all seven built-in tools, a denied and a granted
 approval, tool errors fed back to the model, an unknown tool, invalid arguments, sandbox
-refusals, the step limit, a failing model, the memory window and parallel calls. Three
+refusals, the step limit, a failing model, the memory window and parallel calls. Four
 cover the optional `search_documents` and `extract_invoice` tools with stand-in programs
 (`examples/scenarios/fakes/`) in place of docuquery and invoice-extractor, so they show
 how mini-agent starts a program and reads its output, not that the real ones work with it.
@@ -202,7 +202,7 @@ how mini-agent starts a program and reads its output, not that the real ones wor
 python examples/scenarios/run_scenarios.py
 ```
 
-**20 of 20 scenarios pass** (Python 3.11, 3.12 and 3.14 on Linux; the test suite runs
+**21 of 21 scenarios pass** (Python 3.11, 3.12 and 3.14 on Linux; the test suite runs
 them on every CI leg). Read that number for what it is: the scenarios are synthetic, and
 were written alongside the tool by the same author, so they show that the runtime does
 what it is documented to do, not how a real model would fare with it. No bug has been

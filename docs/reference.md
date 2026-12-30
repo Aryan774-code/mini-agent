@@ -35,13 +35,14 @@
 | `--include-hidden` | off | Let the file tools see dotfiles and dot-directories such as `.env` and `.git`. |
 | `--notes FILE` | in memory | Keep notes in a JSON file, so they survive between runs. |
 | `--docuquery-dir DIR` | off | Add the [`search_documents`](#optional-tools) tool, which runs `docuquery search --json` in `DIR`. |
+| `--docuquery-index PATH` | docuquery's default, inside `DIR` | The index file `search_documents` searches, passed to the program as its index option (`docuquery search --index PATH`). A relative path is taken from the current directory. Needs `--docuquery-dir`. |
 | `--docuquery-program PROGRAM` | `docuquery` | The program `search_documents` runs: a name on `PATH`, a path, or a JSON list that also gives the first arguments. Needs `--docuquery-dir`. |
 | `--invoice-dir DIR` | off | Add the [`extract_invoice`](#optional-tools) tool, which runs invoice-extractor on a file inside `DIR`. Every call needs approval. |
 | `--invoice-program PROGRAM` | `invoice-extract` | The program `extract_invoice` runs, given like `--docuquery-program`. Needs `--invoice-dir`. |
 
 `mini-agent tools` accepts `--sandbox`, `--include-hidden`, `--notes`, `--docuquery-dir`,
-`--docuquery-program`, `--invoice-dir` and `--invoice-program` with the same meaning, and
-has a `--json` of its own.
+`--docuquery-index`, `--docuquery-program`, `--invoice-dir` and `--invoice-program` with
+the same meaning, and has a `--json` of its own.
 
 With `--approve ask`, the question is printed to stderr and only `y` or `yes` approves.
 When stdin is not an interactive terminal (a pipe, a cron job, CI) nothing is read and
@@ -164,8 +165,8 @@ on, and the programs must be installed separately.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search_documents` | `query`, `top_k=5` | The best-matching passages of a docuquery index, each as `[rank] file:first-last (score N)` with its text below. Runs `docuquery search --json --top-k N -- QUERY`. |
-| `extract_invoice` | `path` | The fields of one invoice file as JSON, under `invoice`, with what the extractor reported under `messages`. Runs `invoice-extract --format json FILE`. Needs approval. |
+| `search_documents` | `query`, `top_k=5` | The best-matching passages of a docuquery index, each as `[rank] file:first-last (score N)` with its text below. Runs `docuquery search --json --top-k N -- QUERY`, or `docuquery search --json --top-k N --index PATH -- QUERY` when an index file is configured. |
+| `extract_invoice` | `path` | The fields of one invoice file as JSON, under `invoice`, with what the extractor reported under `messages`; a partial result also has `status` and `failures`. Runs `invoice-extract FILE --json`. Needs approval. |
 
 `top_k` is limited to 1-20 and a query to 500 characters. The programs get an argument
 list (never a shell command), no standard input and no API credentials, and are stopped
@@ -178,7 +179,8 @@ In a program:
 ```
 from mini_agent.contrib import make_extract_invoice, make_search_documents
 
-registry.register(make_search_documents("docs"))
+registry.register(make_search_documents("docs"))  # or, for an index kept elsewhere:
+# registry.register(make_search_documents("docs", index_path="build/index.json"))
 registry.register(make_extract_invoice("invoices"))
 ```
 
