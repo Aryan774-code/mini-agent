@@ -8,7 +8,7 @@ from .tools import Tool, ToolError, ToolRegistry, tool
 from .trace import Trace, TraceEvent
 from .types import Message, ModelRequest, ModelResponse, ToolCall, ToolResult
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 __all__ = [
     "SCHEMA_VERSION",

@@ -9,7 +9,7 @@ runs.
 
 ```console
 $ mini-agent --version
-mini-agent 0.4.0
+mini-agent 0.4.1
 ```
 
 `mini-agent tools --sandbox examples/sandbox` prints the definitions a model would be

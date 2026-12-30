@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.4.1 - 2026-12-31
+
+Two fixes found by running mini-agent next to the real docuquery, invoice-extractor and
+llm-gateway. The JSON that `mini-agent run --json` and `mini-agent tools --json` print
+has not changed.
+
+### Fixed
+
+- **A 403 from the Claude address is no longer reported as a bad key.** A gateway that
+  answered `403 permission_error` ("Model ... is not offered by this gateway") was
+  reported as `The API rejected the credentials in ANTHROPIC_API_KEY.`, the sentence for
+  a 401. A 403 now reads `The API did not permit the request (HTTP 403
+  permission_error): ` followed by the server's own message, on one line and cut to 300
+  characters. A 401 reads as before.
+- **The key is removed from server messages that are passed on.** If a server repeats
+  the value of `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) in the message of a 400
+  or a 403, it is replaced with `[removed]`. Before, the message of a 400 was passed on
+  as it came.
+- **`extract_invoice` runs the output invoice-extractor promises to keep.** It ran
+  `invoice-extract --format json FILE`, the 0.3.0 output; it now runs
+  `invoice-extract FILE --json` and goes by the `status` in the object that prints:
+  - `ok`: the model gets `{"invoice": ..., "messages": ...}`, as before.
+  - `partial` (exit code 3): the model gets the invoice with `"status": "partial"` and
+    the program's `"failures"` list. This is a result, not a tool error.
+  - `error` (exit code 4): a tool error with the program's `error` text and its
+    failures.
+  - exit code 2 without JSON: a tool error with the end of standard error.
+
+  A program that rejects `--json` as an unknown option (invoice-extractor before 0.4.0)
+  is run once more the old way, `--format json FILE`. Nothing else falls back.
+
+### Added
+
+- `--docuquery-index PATH`, and `make_search_documents(DIR, index_path=PATH)`: search an
+  index file that is not in docuquery's default place. It is passed to the program as
+  `--index PATH`. Needs `--docuquery-dir`, which is still where the program is started.
+
+### Changed
+
+- `make_extract_invoice(extra_args=...)` now defaults to no extra arguments, and
+  `--json` is added after the file path whatever is passed. In 0.4.0 the default was
+  `("--format", "json")` and the arguments selected the output.
+- The stand-in programs in `examples/scenarios/fakes/` print the keys and use the exit
+  codes that docuquery's and invoice-extractor's integration pages promise. Scenario 19
+  shows an `error` status; scenario 21 is new and covers `--docuquery-index`.
+
+### Not verified
+
+- This release was tested with the stand-in programs and a stub server on `127.0.0.1`
+  only. It has not been run against the real invoice-extractor or docuquery, a real
+  llm-gateway or the live API.
+
 ## 0.4.0 - 2026-12-29
 
 This version makes mini-agent usable from other programs. Installed without extras and
