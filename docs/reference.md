@@ -168,7 +168,8 @@ on, and the programs must be installed separately.
 | `extract_invoice` | `path` | The fields of one invoice file as JSON, under `invoice`, with what the extractor reported under `messages`. Runs `invoice-extract --format json FILE`. Needs approval. |
 
 `top_k` is limited to 1-20 and a query to 500 characters. The programs get an argument
-list (never a shell command), no standard input and no API credentials, and are stopped
+list (never a shell command), no standard input and only the environment variables needed
+to start a program, so no API keys, and are stopped
 after a timeout (30 and 60 seconds) or 200,000 bytes of output. `extract_invoice` only
 takes files inside its folder. Everything a calling program or a security review needs
 is in [integration.md](integration.md#tools-that-run-docuquery-and-invoice-extractor).
