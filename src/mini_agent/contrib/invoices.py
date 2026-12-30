@@ -49,6 +49,7 @@ def make_extract_invoice(
     timeout: float = 60.0,
     max_output_bytes: int = 200_000,
     extra_args: Sequence[str] = DEFAULT_ARGS,
+    environment: Sequence[str] = (),
     include_hidden: bool = False,
     requires_approval: bool = True,
 ) -> Tool:
@@ -65,6 +66,9 @@ def make_extract_invoice(
         timeout: Seconds after which the program is stopped.
         max_output_bytes: The program is stopped if it prints more than this.
         extra_args: Arguments put before the file path; they select JSON output.
+        environment: Names of environment variables the program may see besides
+            the few it needs to start. Nothing else of this
+            process's environment is handed on.
         include_hidden: Also allow dotfiles and files in dot-directories.
         requires_approval: Set to ``False`` to let calls run without approval.
 
@@ -123,6 +127,7 @@ def make_extract_invoice(
             cwd=box.root,
             timeout=timeout,
             max_output_bytes=max_output_bytes,
+            environment=environment,
         )
         def scrub(text: str) -> str:
             """Keep the folder's location on this machine out of what the model sees."""

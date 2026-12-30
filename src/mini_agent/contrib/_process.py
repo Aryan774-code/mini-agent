@@ -14,8 +14,28 @@ from pathlib import Path
 
 from ..tools import ToolError
 
-#: Never handed to a program a tool starts: these tools need no API access.
-SECRET_VARIABLES = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
+#: The only variables a started program gets unless the caller names more: what
+#: an operating system or a Python interpreter needs to start a program and find
+#: its files. It is a list of what may pass, not of what may not, because the
+#: names of other people's secrets cannot be listed. Proxy settings are left out
+#: on purpose: their address may hold a password.
+PASSED_VARIABLES = frozenset(
+    {
+        # finding and starting programs
+        "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "OS",
+        "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
+        "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+        # folders
+        "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+        "TEMP", "TMP", "TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+        # language and time
+        "LANG", "LANGUAGE", "TZ",
+        # Python
+        "PYTHONPATH", "PYTHONHOME", "PYTHONUTF8", "PYTHONIOENCODING", "PYTHONDONTWRITEBYTECODE",
+        "PYTHONNOUSERSITE", "VIRTUAL_ENV",
+    }
+)  # fmt: skip
+_PASSED_PREFIX = "LC_"
 #: How much of a failed program's error output is shown to the model.
 MAX_ERROR_CHARS = 500
 _WINDOWS = os.name == "nt"
@@ -75,9 +95,18 @@ def find_first_program(candidates: Sequence[str], *, install_hint: str = "") -> 
     raise ToolError(f"The program {names} was not found on PATH.{hint}")
 
 
-def child_environment() -> dict[str, str]:
-    """The environment for a started program: ours, without API credentials."""
-    return {key: value for key, value in os.environ.items() if key.upper() not in SECRET_VARIABLES}
+def child_environment(extra: Sequence[str] = ()) -> dict[str, str]:
+    """The environment for a started program: the variables of ours that may pass.
+
+    Args:
+        extra: Names of further variables to hand over, if they are set.
+    """
+    allowed = PASSED_VARIABLES | {name.upper() for name in extra}
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() in allowed or key.upper().startswith(_PASSED_PREFIX)
+    }
 
 
 def _pump(
@@ -110,10 +139,12 @@ def run_program(
     cwd: str | Path | None = None,
     timeout: float = 30.0,
     max_output_bytes: int = 200_000,
+    environment: Sequence[str] = (),
 ) -> ProgramOutput:
     """Run ``command`` (an argument list, never a shell string) and return its output.
 
-    The program gets no standard input and no API credentials. It is killed
+    The program gets no standard input, and of our environment variables only
+    :data:`PASSED_VARIABLES` and those named in ``environment``. It is killed
     when it runs longer than ``timeout`` seconds or prints more than
     ``max_output_bytes`` on standard output.
 
@@ -128,7 +159,7 @@ def run_program(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env=child_environment(),
+            env=child_environment(environment),
         )
     except OSError as exc:
         raise ToolError(f"{name} could not be started: {exc.strerror or type(exc).__name__}") from exc
