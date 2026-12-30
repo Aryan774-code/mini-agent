@@ -10,7 +10,12 @@ permissions:
   contents: read
 
 jobs:
+  # The same jobs that run on main and on pull requests, here on the tag.
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   release:
+    needs: tests   # nothing is published unless every one of them passed
     runs-on: ubuntu-latest
     permissions:
       contents: write # to create the release; no other job has this
