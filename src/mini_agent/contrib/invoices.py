@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 from ..builtins.files import Sandbox, is_hidden
@@ -63,6 +63,19 @@ def json_flag_rejected(result: ProgramOutput) -> bool:
         and not result.stdout.strip()
         and _UNKNOWN_OPTION.search(result.stderr) is not None
     )
+
+
+def without_folder(text: str, folder: PurePath) -> str:
+    """``text`` with the location of ``folder`` replaced by ``<folder>``.
+
+    On Windows a program may print the same path with backslashes, with
+    doubled backslashes (a quoted path) or, like invoice-extractor, with
+    forward slashes.
+    """
+    native = str(folder)
+    for form in (native.replace("\\", "\\\\"), native, folder.as_posix()):
+        text = text.replace(form, "<folder>")
+    return text
 
 
 def _scrubbed(value: Any, scrub: Callable[[str], str]) -> Any:
@@ -181,7 +194,7 @@ def make_extract_invoice(
 
         def scrub(text: str) -> str:
             """Keep the folder's location on this machine out of what the model sees."""
-            return text.replace(str(box.root), "<folder>")
+            return without_folder(text, box.root)
 
         try:
             data = json.loads(result.stdout)

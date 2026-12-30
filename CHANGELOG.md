@@ -16,6 +16,9 @@ has not changed.
 
 ### Fixed
 
+- **On Windows, the location of the invoice folder no longer reaches the model** in
+  messages that write it with forward slashes, as invoice-extractor does. Only the
+  form with backslashes was replaced with `<folder>`.
 - **A 403 from the Claude address is no longer reported as a bad key.** A gateway that
   answered `403 permission_error` ("Model ... is not offered by this gateway") was
   reported as `The API rejected the credentials in ANTHROPIC_API_KEY.`, the sentence for

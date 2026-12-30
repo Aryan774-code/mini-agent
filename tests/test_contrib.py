@@ -12,7 +12,7 @@ import os
 import stat
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import pytest
@@ -28,7 +28,7 @@ from mini_agent.contrib import (
     run_program,
 )
 from mini_agent.contrib.documents import passages_in, render_passages
-from mini_agent.contrib.invoices import invoices_in
+from mini_agent.contrib.invoices import invoices_in, without_folder
 from mini_agent.tools import ToolError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -390,7 +390,7 @@ def envelope(status: str, code: int, **parts: Any) -> str:
     """A stand-in body that prints the promised object with ``status`` and exits with ``code``."""
     data = {"schema_version": 1, "tool": "invoice-extractor", "tool_version": "0.4.0", "status": status,
             "input": "x", "summary": {}, "invoices": [], "failures": [], "error": None, **parts}  # fmt: skip
-    return f"print({json.dumps(data)!r}.replace('FOLDER', os.getcwd()))\nsys.exit({code})\n"
+    return f"print({json.dumps(data)!r}.replace('FOLDER', os.getcwd().replace(os.sep, '/')))\nsys.exit({code})\n"
 
 
 def test_a_partial_result_goes_to_the_model_with_its_failures(tmp_path: Path) -> None:
@@ -408,6 +408,12 @@ def test_a_partial_result_goes_to_the_model_with_its_failures(tmp_path: Path) ->
         ],
     }
     assert str(tmp_path.resolve()) not in result.content
+
+
+@pytest.mark.parametrize("written", ["D:\\work\\in", "D:/work/in", "D:\\\\work\\\\in"])
+def test_a_windows_folder_is_hidden_however_a_program_writes_it(written: str) -> None:
+    folder = PureWindowsPath("D:\\work\\in")
+    assert without_folder(f"cannot read {written}: {written}", folder) == "cannot read <folder>: <folder>"
 
 
 def test_the_stand_in_reports_a_partial_folder_as_the_contract_says(tmp_path: Path) -> None:
