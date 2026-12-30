@@ -65,6 +65,13 @@ The key in `ANTHROPIC_API_KEY` is what is sent to the address in `--base-url`, s
 be the key that gateway expects. Current `anthropic` SDK releases send it as
 `Authorization: Bearer`, older ones as `x-api-key`.
 
+**The run ends with `model_error: ... did not permit the request (HTTP 403 ...)`.** The
+key was accepted, and what it asked for was refused: that is a 403, where a key that is
+not accepted is a 401. The text after the colon is the server's own message, for example
+a gateway saying it does not offer the model. Fix what it names: choose a model the
+gateway lists with `MINI_AGENT_MODEL`, or give the key access to it. Before 0.4.1 this
+was reported with the same sentence as a rejected key.
+
 ## During a run
 
 **Every call to a tool is denied with `approval needs an interactive terminal`.** You

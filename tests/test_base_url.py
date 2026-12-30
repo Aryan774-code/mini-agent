@@ -255,6 +255,7 @@ def test_cli_run_json_through_the_stub(
     ("status", "kind", "expected"),
     [
         (401, "authentication_error", "rejected the credentials"),
+        (403, "permission_error", "did not permit the request (HTTP 403 permission_error): the key [removed] is wrong"),
         (400, "invalid_request_error", "rejected the request"),
         (404, "not_found_error", "does not know the requested model"),
     ],
@@ -277,9 +278,22 @@ def test_an_error_from_the_address_ends_the_run_without_showing_the_key(
     result = json.loads(captured.out)
     assert code == 1 and result["stop_reason"] == "model_error"
     assert expected in result["error"]
-    if status != 400:  # a 400 passes the server's own words on, whatever they are
-        for text in (captured.out, captured.err, trace.read_text(encoding="utf-8")):
-            assert KEY not in text
+    # A 400 and a 403 pass the server's own words on, with the key taken out.
+    for text in (captured.out, captured.err, trace.read_text(encoding="utf-8")):
+        assert KEY not in text
+
+
+def test_a_gateway_that_does_not_offer_the_model_is_not_reported_as_a_bad_key(
+    stubs: list[Stub], capsys: pytest.CaptureFixture[str]
+) -> None:
+    used, _ = stubs
+    said = "Model 'claude-sonnet-5-6' is not offered by this gateway"
+    used.replies[:] = [(403, _error("permission_error", said))]
+    code = main(["run", "What is 17 * 23?", "--model", "anthropic", "--base-url", used.url, "--json"])
+    result = json.loads(capsys.readouterr().out)
+    assert code == 1 and result["stop_reason"] == "model_error"
+    assert result["error"].endswith(f"The API did not permit the request (HTTP 403 permission_error): {said}")
+    assert "credentials" not in result["error"]
 
 
 def test_an_address_nobody_listens_on_is_a_model_error(

@@ -7,9 +7,12 @@ The SDK is imported lazily, so the rest of the package has no dependencies.
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..trace import escape_control
 from ..types import Message, ModelRequest, ModelResponse, ToolCall
 from .base import ModelError
 
@@ -17,6 +20,10 @@ DEFAULT_MODEL = "claude-sonnet-5-6"
 MODEL_ENV_VAR = "MINI_AGENT_MODEL"
 BASE_URL_ENV_VAR = "ANTHROPIC_BASE_URL"
 _THINKING_TYPES = frozenset({"thinking", "redacted_thinking"})
+#: Never shown, even when the server repeats one of them in an error message.
+_SECRET_ENV_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+#: How much of a server's own error message is passed on.
+MAX_SERVER_MESSAGE_CHARS = 300
 
 
 def _block_type(block: Any) -> str | None:
@@ -78,8 +85,49 @@ def _build_client(base_url: str | None = None) -> Any:
     return anthropic.Anthropic(api_key=api_key, base_url=address)
 
 
-def _translate_error(exc: Exception) -> ModelError:
-    """Map an SDK exception to a short :class:`ModelError`."""
+def _without_secrets(text: str, secrets: Iterable[str | None] = ()) -> str:
+    """``text`` with the API key and token replaced, wherever they come from."""
+    known = [*secrets, *(os.environ.get(name) for name in _SECRET_ENV_VARS)]
+    values = {value.strip() for value in known if isinstance(value, str) and value.strip()}
+    for value in sorted(values, key=len, reverse=True):  # the longest first, in case one holds another
+        text = text.replace(value, "[removed]")
+    return text
+
+
+def _server_error(exc: Exception) -> tuple[str, str]:
+    """The error type and message a server put in its reply, each ``""`` when absent.
+
+    The Messages API answers an error with ``{"type": "error", "error": {"type":
+    ..., "message": ...}, "request_id": ...}``, which the SDK keeps as ``body``.
+    A gateway may answer with something else, so nothing is assumed.
+    """
+    body = getattr(exc, "body", None)
+    kind: Any = None
+    message: Any = None
+    if isinstance(body, Mapping):
+        error = body.get("error")
+        if isinstance(error, Mapping):
+            kind, message = error.get("type"), error.get("message")
+        else:
+            message = body.get("message")
+    kind = kind if isinstance(kind, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,40}", kind) else ""
+    return kind, message if isinstance(message, str) else ""
+
+
+def _passed_on(message: str, secrets: Iterable[str | None]) -> str:
+    """A server's message made fit to show: no key, one line, no control characters, bounded."""
+    text = escape_control(" ".join(_without_secrets(message, secrets).split()))
+    if len(text) > MAX_SERVER_MESSAGE_CHARS:
+        text = text[:MAX_SERVER_MESSAGE_CHARS] + "..."
+    return text
+
+
+def _translate_error(exc: Exception, secrets: Iterable[str | None] = ()) -> ModelError:
+    """Map an SDK exception to a short :class:`ModelError`.
+
+    ``secrets`` are values, besides the key and token in the environment, that
+    must not appear in a message passed on from the server.
+    """
     try:
         import anthropic
     except ImportError:
@@ -87,12 +135,20 @@ def _translate_error(exc: Exception) -> ModelError:
 
     if isinstance(exc, anthropic.RateLimitError):
         return ModelError("The API rate limit was reached; try again later.")
-    if isinstance(exc, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+    if isinstance(exc, anthropic.AuthenticationError):
         return ModelError("The API rejected the credentials in ANTHROPIC_API_KEY.")
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        # Not a bad key: the key was accepted, and what it asked for was refused
+        # (a model the gateway does not offer, a workspace without access). Only
+        # the server knows which, so its own words are passed on.
+        kind, message = _server_error(exc)
+        what = f"The API did not permit the request (HTTP 403{' ' + kind if kind else ''})"
+        said = _passed_on(message, secrets)
+        return ModelError(f"{what}: {said}" if said else f"{what}.")
     if isinstance(exc, anthropic.NotFoundError):
         return ModelError("The API does not know the requested model.")
     if isinstance(exc, anthropic.BadRequestError):
-        return ModelError(f"The API rejected the request: {exc.message}")
+        return ModelError(f"The API rejected the request: {_without_secrets(str(exc.message), secrets)}")
     if isinstance(exc, anthropic.APIStatusError):
         return ModelError(f"The API returned HTTP {exc.status_code}.")
     if isinstance(exc, anthropic.APIConnectionError):
@@ -196,13 +252,18 @@ class AnthropicModel:
 
     # -- response --------------------------------------------------------------
 
+    def _client_secrets(self) -> list[str]:
+        """The credentials the client holds, which may differ from the environment's by now."""
+        found = (getattr(self._client, name, None) for name in ("api_key", "auth_token"))
+        return [value for value in found if isinstance(value, str)]
+
     def generate(self, request: ModelRequest) -> ModelResponse:
         """Call the Messages API once and convert the reply."""
         params = self.build_params(request)
         try:
             response = self._client.messages.create(**params)
         except Exception as exc:
-            raise _translate_error(exc) from exc
+            raise _translate_error(exc, self._client_secrets()) from exc
 
         text_parts: list[str] = []
         calls: list[ToolCall] = []

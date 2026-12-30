@@ -21,10 +21,11 @@ def _fake_sdk() -> ModuleType:
     module = ModuleType("anthropic")
 
     class APIError(Exception):
-        def __init__(self, message: str = "", status_code: int = 0) -> None:
+        def __init__(self, message: str = "", status_code: int = 0, body: Any = None) -> None:
             super().__init__(message)
             self.message = message
             self.status_code = status_code
+            self.body = body
 
     class APIConnectionError(APIError): ...
 
@@ -67,7 +68,7 @@ def sdk(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     [
         ("RateLimitError", ("slow down", 429), "The API rate limit was reached; try again later."),
         ("AuthenticationError", ("bad key", 401), "The API rejected the credentials in ANTHROPIC_API_KEY."),
-        ("PermissionDeniedError", ("no", 403), "The API rejected the credentials in ANTHROPIC_API_KEY."),
+        ("PermissionDeniedError", ("no", 403), "The API did not permit the request (HTTP 403)."),
         ("NotFoundError", ("model: nope", 404), "The API does not know the requested model."),
         ("BadRequestError", ("max_tokens too large", 400), "The API rejected the request: max_tokens too large"),
         ("InternalServerError", ("oops", 529), "The API returned HTTP 529."),
@@ -83,6 +84,70 @@ def test_each_sdk_exception_has_its_own_message(
     error = _translate_error(getattr(sdk, name)(*args))
     assert isinstance(error, ModelError)
     assert str(error) == expected
+
+
+def _denied(sdk: ModuleType, body: Any, message: str = "Error code: 403") -> Exception:
+    error: Exception = sdk.PermissionDeniedError(message, 403, body)
+    return error
+
+
+def test_a_403_is_not_reported_as_a_bad_key_and_passes_on_what_the_server_said(sdk: ModuleType) -> None:
+    # The error body of the Messages API: {"type": "error", "error": {"type", "message"}, "request_id"}.
+    body = {
+        "type": "error",
+        "error": {"type": "permission_error", "message": "Model 'claude-sonnet-5-6' is not offered by this gateway"},
+        "request_id": "req_stub",
+    }
+    text = str(_translate_error(_denied(sdk, body)))
+    assert text == (
+        "The API did not permit the request (HTTP 403 permission_error): "
+        "Model 'claude-sonnet-5-6' is not offered by this gateway"
+    )
+    assert "credentials" not in text and "ANTHROPIC_API_KEY" not in text
+    # A 401 still points at the key, and says nothing else.
+    unauthorized = sdk.AuthenticationError("Error code: 401", 401, {"error": {"message": "invalid x-api-key"}})
+    assert str(_translate_error(unauthorized)) == "The API rejected the credentials in ANTHROPIC_API_KEY."
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (None, "The API did not permit the request (HTTP 403)."),
+        ("<html>Forbidden</html>", "The API did not permit the request (HTTP 403)."),
+        ({"error": "nope"}, "The API did not permit the request (HTTP 403)."),
+        ({"error": {"type": "permission_error"}}, "The API did not permit the request (HTTP 403 permission_error)."),
+        ({"error": {"type": "Not A Type!", "message": "  spread\nover\tlines \x1b[31m "}},
+         "The API did not permit the request (HTTP 403): spread over lines \\x1b[31m"),
+        ({"message": "flat shape"}, "The API did not permit the request (HTTP 403): flat shape"),
+        ({"error": {"message": "x" * 900}}, "The API did not permit the request (HTTP 403): " + "x" * 300 + "..."),
+    ],
+)  # fmt: skip
+def test_a_403_copes_with_whatever_body_came_back(sdk: ModuleType, body: Any, expected: str) -> None:
+    assert str(_translate_error(_denied(sdk, body))) == expected
+
+
+def test_the_key_is_removed_from_a_message_that_is_passed_on(
+    sdk: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", " sk-test-in-env ")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "token-in-env")
+    said = "key sk-test-in-env (token-in-env, sk-on-the-client) may not use this model"
+    denied = _denied(sdk, {"error": {"type": "permission_error", "message": said}})
+    text = str(_translate_error(denied, secrets=("sk-on-the-client", "", None)))
+    assert text.endswith(": key [removed] ([removed], [removed]) may not use this model")
+    bad_request = sdk.BadRequestError(f"Error code: 400 - {said}", 400)
+    text = str(_translate_error(bad_request, secrets=("sk-on-the-client",)))
+    assert text == "The API rejected the request: Error code: 400 - key [removed] ([removed], [removed]) may not use this model"
+
+
+def test_generate_keeps_the_clients_own_key_out_of_a_403(sdk: ModuleType) -> None:
+    def create(**kwargs: Any) -> Any:
+        raise _denied(sdk, {"error": {"type": "permission_error", "message": "sk-client-key is not allowed"}})
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create), api_key="sk-client-key")
+    with pytest.raises(ModelError) as caught:
+        AnthropicModel(client=client).generate(ModelRequest("", (Message("user", "hi"),), ()))
+    assert str(caught.value) == "The API did not permit the request (HTTP 403 permission_error): [removed] is not allowed"
 
 
 def test_other_exceptions_report_only_their_type(sdk: ModuleType) -> None:
