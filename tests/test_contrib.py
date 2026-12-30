@@ -50,12 +50,13 @@ def program(tmp_path: Path, body: str, name: str = "stand_in.py") -> list[str]:
 def echo_arguments(tmp_path: Path) -> list[str]:
     """A program that reports how it was started.
 
-    Its JSON has no list of passages, so the tool hands it over as it is.
+    Its JSON has no list of passages, so the search tool hands it over as it
+    is; the total makes it an invoice for the invoice tool.
     """
     return program(
         tmp_path,
-        "print(json.dumps({'seen': {'argv': sys.argv[1:], 'cwd': os.getcwd(), 'stdin': sys.stdin.read(),"
-        " 'secrets': sorted(k for k in os.environ if k.upper().startswith('ANTHROPIC_'))}}))\n",
+        "print(json.dumps({'total': 0, 'seen': {'argv': sys.argv[1:], 'cwd': os.getcwd(), 'stdin': sys.stdin.read(),"
+        " 'environment': {k.upper(): v for k, v in os.environ.items()}}}))\n",
     )
 
 
@@ -91,9 +92,38 @@ def test_the_query_is_one_argument_after_a_double_dash(
     assert seen["argv"] == ["search", "--json", "--top-k", "20", "--source", "a*", "--", nasty]
     assert Path(seen["cwd"]) == tmp_path.resolve()
     assert seen["stdin"] == ""
-    # The key and token are not handed on; the address is not a secret.
-    assert seen["secrets"] == ["ANTHROPIC_BASE_URL"]
+    assert not [name for name in seen["environment"] if name.startswith("ANTHROPIC_")]
     assert started_with(search.invoke({"query": "x", "top_k": -3}))["argv"][3] == "1"
+
+
+SECRETS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN",
+           "DATABASE_URL", "HTTPS_PROXY", "SOMETHING_NOBODY_LISTED")
+
+
+@pytest.mark.parametrize("which", ["search_documents", "extract_invoice"])
+def test_a_started_program_sees_only_the_variables_it_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
+    for name in SECRETS:
+        monkeypatch.setenv(name, "secret-value")
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+
+    def environment_with(**options: Any) -> dict[str, str]:
+        if which == "search_documents":
+            searcher = make_search_documents(tmp_path, program=echo_arguments(tmp_path), **options)
+            return started_with(searcher.invoke({"query": "x"}))["environment"]
+        extractor = make_extract_invoice(tmp_path, program=echo_arguments(tmp_path), **options)
+        return json.loads(extractor.invoke({"path": "a.txt"}))["invoice"]["seen"]["environment"]
+
+    seen = environment_with()
+    assert not set(SECRETS) & set(seen) and "secret-value" not in seen.values()
+    assert seen["PATH"] == os.environ["PATH"] and seen["LC_ALL"] == "C.UTF-8"
+
+    # Only what the caller names is added, and naming an unset variable is not an error.
+    monkeypatch.delenv("DATABASE_URL")
+    seen = environment_with(environment=["OPENAI_API_KEY", "DATABASE_URL"])
+    assert set(SECRETS) & set(seen) == {"OPENAI_API_KEY"}
 
 
 def test_search_documents_refuses_unusable_queries_without_starting_anything(tmp_path: Path) -> None:
