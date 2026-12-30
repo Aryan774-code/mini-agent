@@ -309,8 +309,12 @@ What both tools do:
   arguments again.
 - **Stop the program** after a timeout (30 seconds for a search, 60 for an invoice) or
   when it prints more than 200,000 bytes. Either is a tool error.
-- **Give the program no standard input and no API credentials**: `ANTHROPIC_API_KEY`
-  and `ANTHROPIC_AUTH_TOKEN` are removed from its environment.
+- **Give the program no standard input and none of your secrets.** It sees only the
+  environment variables needed to start a program: `PATH`, the home and temporary
+  folders, language settings, Python's own settings and the like
+  (`PASSED_VARIABLES` in `mini_agent/contrib/_process.py`). API keys, tokens, proxy
+  settings and everything else stay behind. To hand over more, name the variables in a
+  program: `make_search_documents(DIR, environment=["DOCUQUERY_EMBEDDINGS_API_KEY"])`.
 - **`extract_invoice` only takes files inside its folder.** Absolute paths, `..`, links
   that lead outside and dotfiles are refused before anything is started. Because it
   reads a file, every call goes through approval, so with `--json` it runs only with

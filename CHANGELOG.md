@@ -2,9 +2,17 @@
 
 ## 0.4.1 - 2026-12-31
 
-Two fixes found by running mini-agent next to the real docuquery, invoice-extractor and
+Fixes found by running mini-agent next to the real docuquery, invoice-extractor and
 llm-gateway. The JSON that `mini-agent run --json` and `mini-agent tools --json` print
 has not changed.
+
+### Security
+
+- **Programs started by `search_documents` and `extract_invoice` no longer see your other
+  secrets.** Only `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` were held back, so
+  variables such as `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY` or `GITHUB_TOKEN` reached
+  the program. It now gets a short list of variables that programs need to start, and
+  nothing else.
 
 ### Fixed
 
@@ -33,6 +41,10 @@ has not changed.
 
 ### Added
 
+- `make_search_documents(..., environment=[...])` and `make_extract_invoice(...,
+  environment=[...])` name further variables to hand over. You need this if the program
+  you configured reads its settings from the environment, for example docuquery's
+  `DOCUQUERY_EMBEDDINGS_API_KEY` for a hybrid search, or a proxy address.
 - `--docuquery-index PATH`, and `make_search_documents(DIR, index_path=PATH)`: search an
   index file that is not in docuquery's default place. It is passed to the program as
   `--index PATH`. Needs `--docuquery-dir`, which is still where the program is started.
@@ -48,9 +60,9 @@ has not changed.
 
 ### Not verified
 
-- This release was tested with the stand-in programs and a stub server on `127.0.0.1`
-  only. It has not been run against the real invoice-extractor or docuquery, a real
-  llm-gateway or the live API.
+- The two optional tools were tried by hand with the real docuquery 0.4.0 and
+  invoice-extractor 0.4.0 and 0.3.0. Everything else was tested with the stand-in
+  programs and a stub server on `127.0.0.1`, not with a real llm-gateway or the live API.
 
 ## 0.4.0 - 2026-12-29
 

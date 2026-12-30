@@ -77,6 +77,7 @@ def make_search_documents(
     max_output_bytes: int = 200_000,
     extra_args: Sequence[str] = (),
     index_path: str | Path | None = None,
+    environment: Sequence[str] = (),
 ) -> Tool:
     """Create a ``search_documents`` tool that runs ``docuquery search --json``.
 
@@ -94,6 +95,10 @@ def make_search_documents(
             place. A relative path is taken from the current directory when
             this function is called, not from ``index_dir``. Whether the file
             exists is left to the program, each time it runs.
+        environment: Names of environment variables the program may see besides
+            the few it needs to start, for example
+            ``["DOCUQUERY_EMBEDDINGS_API_KEY"]`` with ``--hybrid``. Nothing else
+            of this process's environment is handed on.
 
     Raises:
         ValueError: if ``index_dir`` is not an existing directory, or
@@ -135,7 +140,11 @@ def make_search_documents(
         # "--" ends the options, so a query that starts with a dash is still a query.
         command += ["search", "--json", "--top-k", str(count), *fixed, "--", query]
         result = run_program(
-            command, cwd=directory, timeout=timeout, max_output_bytes=max_output_bytes
+            command,
+            cwd=directory,
+            timeout=timeout,
+            max_output_bytes=max_output_bytes,
+            environment=environment,
         )
         try:
             data = json.loads(result.stdout)
