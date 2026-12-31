@@ -1,6 +1,6 @@
 # Changelog
 
-## Next release
+## 0.4.2 - 2026-12-31
 
 ### Security
 
