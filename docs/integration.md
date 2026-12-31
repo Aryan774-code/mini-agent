@@ -294,6 +294,8 @@ holds `.docuquery/`. For an index kept somewhere else, add `--docuquery-index PA
 relative `PATH` is taken from the directory mini-agent was started in and handed on as
 an absolute path. Whether the file exists is left to docuquery, so an index that is
 missing is a tool error on each search, not an error when mini-agent starts.
+The model does not see where the index is: in error messages its path is replaced with
+`<index>` and its folder with `<index folder>`.
 `--docuquery-program` and `--invoice-program` name a different
 program: a name on `PATH`, a path, or a JSON list that also gives the first arguments,
 such as `'["python", "-m", "docuquery"]'`.
