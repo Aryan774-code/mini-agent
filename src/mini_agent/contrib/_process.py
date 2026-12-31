@@ -7,10 +7,10 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from io import BufferedReader
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from ..tools import ToolError
 
@@ -50,10 +50,27 @@ class ProgramOutput:
     stdout: str
     stderr: str
 
-    def error_text(self) -> str:
-        """The end of the error output on one line, for an error message."""
-        text = " ".join(self.stderr.split())
-        return text[-MAX_ERROR_CHARS:]
+    def error_text(self, scrub: Callable[[str], str] | None = None) -> str:
+        """The end of the error output on one line, for an error message.
+
+        ``scrub`` is applied before the text is cut: half a path would not be
+        recognised any more.
+        """
+        text = self.stderr if scrub is None else scrub(self.stderr)
+        return " ".join(text.split())[-MAX_ERROR_CHARS:]
+
+
+def without_path(text: str, path: PurePath, name: str) -> str:
+    """``text`` with the location ``path`` replaced by ``name``.
+
+    On Windows a program may print the same path with backslashes, with
+    doubled backslashes (a quoted path) or, like docuquery and
+    invoice-extractor, with forward slashes.
+    """
+    native = str(path)
+    for form in (native.replace("\\", "\\\\"), native, path.as_posix()):
+        text = text.replace(form, name)
+    return text
 
 
 def find_program(program: str | Sequence[str], *, install_hint: str = "") -> list[str]:

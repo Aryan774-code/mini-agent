@@ -10,7 +10,7 @@ from typing import Any
 
 from ..builtins.files import Sandbox, is_hidden
 from ..tools import Tool, ToolError, tool
-from ._process import ProgramOutput, find_first_program, find_program, run_program
+from ._process import ProgramOutput, find_first_program, find_program, run_program, without_path
 
 #: The command the invoice-extractor project installs, then its project name as a fallback.
 DEFAULT_PROGRAMS = ("invoice-extract", "invoice-extractor")
@@ -66,16 +66,8 @@ def json_flag_rejected(result: ProgramOutput) -> bool:
 
 
 def without_folder(text: str, folder: PurePath) -> str:
-    """``text`` with the location of ``folder`` replaced by ``<folder>``.
-
-    On Windows a program may print the same path with backslashes, with
-    doubled backslashes (a quoted path) or, like invoice-extractor, with
-    forward slashes.
-    """
-    native = str(folder)
-    for form in (native.replace("\\", "\\\\"), native, folder.as_posix()):
-        text = text.replace(form, "<folder>")
-    return text
+    """``text`` with the location of ``folder`` replaced by ``<folder>``."""
+    return without_path(text, folder, "<folder>")
 
 
 def _scrubbed(value: Any, scrub: Callable[[str], str]) -> Any:
@@ -199,7 +191,7 @@ def make_extract_invoice(
         try:
             data = json.loads(result.stdout)
         except (ValueError, RecursionError) as exc:
-            detail = scrub(result.error_text()) or "it printed no JSON"
+            detail = result.error_text(scrub) or "it printed no JSON"
             raise ToolError(
                 f"invoice extraction failed (exit code {result.returncode}): {detail}"
             ) from exc
@@ -217,7 +209,7 @@ def make_extract_invoice(
                 listed = json.dumps(failures, ensure_ascii=False)
                 reasons.append(f"failures: {listed}" if status is not None else listed)
             if not reasons and status is None:
-                reasons.append(scrub(result.error_text()))
+                reasons.append(result.error_text(scrub))
             detail = "; ".join(reason for reason in reasons if reason)
             raise ToolError(
                 f"No invoice could be extracted from {path!r} (exit code {result.returncode})"

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 from ..tools import Tool, ToolError, tool
-from ._process import find_program, run_program
+from ._process import find_program, run_program, without_path
 
 DEFAULT_PROGRAM = "docuquery"
 MAX_TOP_K = 20
@@ -69,6 +69,18 @@ def render_passages(passages: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(blocks)
 
 
+def without_index(text: str, index: PurePath) -> str:
+    """``text`` without the location of ``index``: ``<index>``, and ``<index folder>`` for its folder.
+
+    The folder is replaced too because docuquery also names the files it keeps
+    beside the index, such as ``index.vectors.json``.
+    """
+    text = without_path(text, index, "<index>")
+    if index.parent == index.parent.parent:  # the root of a drive says nothing, and "/" is everywhere
+        return text
+    return without_path(text, index.parent, "<index folder>")
+
+
 def make_search_documents(
     index_dir: str | Path,
     *,
@@ -108,16 +120,16 @@ def make_search_documents(
     if not directory.is_dir():
         raise ValueError(f"Document index directory does not exist: {index_dir}")
     fixed = [str(item) for item in extra_args]
-    index: str | None = None
+    index: Path | None = None
     if index_path is not None:
         if not str(index_path).strip():
             raise ValueError("The document index path must not be empty")
-        index = str(Path(index_path).resolve())
-        fixed = ["--index", index, *fixed]
+        index = Path(index_path).resolve()
+        fixed = ["--index", str(index), *fixed]
 
     def scrub(text: str) -> str:
         """Keep the index's location on this machine out of what the model sees."""
-        return text.replace(index, "<index>") if index else text
+        return text if index is None else without_index(text, index)
 
     @tool
     def search_documents(query: str, top_k: int = 5) -> str:
@@ -149,16 +161,15 @@ def make_search_documents(
         try:
             data = json.loads(result.stdout)
         except (ValueError, RecursionError) as exc:
-            detail = scrub(result.error_text()) or "it printed no JSON"
+            detail = result.error_text(scrub) or "it printed no JSON"
             raise ToolError(
                 f"docuquery search failed (exit code {result.returncode}): {detail}"
             ) from exc
         passages = passages_in(data)
         if result.returncode != 0 and not passages:
-            detail = result.error_text()
+            detail = result.error_text(scrub)
             if isinstance(data, Mapping) and isinstance(data.get("error"), str):
-                detail = data["error"]
-            detail = scrub(detail)
+                detail = scrub(data["error"])
             raise ToolError(
                 f"docuquery search failed (exit code {result.returncode})"
                 + (f": {detail}" if detail else "")
