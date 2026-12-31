@@ -12,7 +12,7 @@ import os
 import stat
 import sys
 import time
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import pytest
@@ -27,7 +27,7 @@ from mini_agent.contrib import (
     make_search_documents,
     run_program,
 )
-from mini_agent.contrib.documents import passages_in, render_passages
+from mini_agent.contrib.documents import passages_in, render_passages, without_index
 from mini_agent.contrib.invoices import invoices_in, without_folder
 from mini_agent.tools import ToolError
 
@@ -136,6 +136,60 @@ def test_an_index_that_is_missing_is_a_tool_error_without_its_location(tmp_path:
     assert str(caught.value) == (
         "docuquery search failed (exit code 2): error: the index <index> is missing or cannot be read"
     )
+
+
+# How the real docuquery names the index and the file beside it: with forward slashes, or quoted by Python.
+NAMES_THE_INDEX = """
+from pathlib import Path
+index = Path(sys.argv[sys.argv.index('--index') + 1])
+beside = index.with_suffix('.vectors.json')
+message = f"no index at {index.as_posix()}; no vectors at {beside.as_posix()}; {index}; denied: {str(index)!r}"
+"""
+
+
+@pytest.mark.parametrize("ending", [
+    "print(message, file=sys.stderr); sys.exit(2)",
+    "print(json.dumps({'error': message})); sys.exit(2)",
+])
+def test_a_failed_search_does_not_show_where_the_index_is(tmp_path: Path, ending: str) -> None:
+    index = tmp_path / "kept" / "index.json"
+    search = make_search_documents(tmp_path, program=program(tmp_path, NAMES_THE_INDEX + ending), index_path=index)
+    with pytest.raises(ToolError) as caught:
+        search.invoke({"query": "q"})
+    assert str(caught.value) == (
+        "docuquery search failed (exit code 2): no index at <index>; "
+        "no vectors at <index folder>/index.vectors.json; <index>; denied: '<index>'"
+    )
+
+
+def test_a_path_that_lies_across_the_cut_is_not_shown_in_part(tmp_path: Path) -> None:
+    index = tmp_path / "kept" / "index.json"
+    # The last 500 characters start in the middle of the path.
+    body = NAMES_THE_INDEX + "print(index.as_posix() + 'x' * 490, file=sys.stderr); sys.exit(2)"
+    search = make_search_documents(tmp_path, program=program(tmp_path, body), index_path=index)
+    with pytest.raises(ToolError) as caught:
+        search.invoke({"query": "q"})
+    assert str(caught.value).endswith("(exit code 2): <index>" + "x" * 490)
+
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    body = "print(os.path.dirname(sys.argv[1]) + 'x' * 490, file=sys.stderr); sys.exit(2)"
+    extract = make_extract_invoice(tmp_path, program=program(tmp_path, body))
+    with pytest.raises(ToolError) as caught:
+        extract.invoke({"path": "a.txt"})
+    assert str(caught.value).endswith("(exit code 2): <folder>" + "x" * 490)
+
+
+@pytest.mark.parametrize(("index", "text", "shown"), [
+    (PureWindowsPath("D:\\work\\i.json"), "D:/work/i.json D:\\work\\i.json 'D:\\\\work\\\\i.json'",
+     "<index> <index> '<index>'"),
+    (PureWindowsPath("D:\\work\\i.json"), "D:/work/i.vectors.json", "<index folder>/i.vectors.json"),
+    (PurePosixPath("/srv/i.json"), "/srv/i.json /srv/i.vectors.json", "<index> <index folder>/i.vectors.json"),
+    # A folder that is the root says nothing about the machine, and "/" is in every path.
+    (PurePosixPath("/i.json"), "/i.json is missing; see docs/search.md", "<index> is missing; see docs/search.md"),
+    (PureWindowsPath("D:\\i.json"), "D:/i.json D:/i.vectors.json", "<index> D:/i.vectors.json"),
+])
+def test_the_index_is_hidden_however_a_program_writes_it(index: PurePath, text: str, shown: str) -> None:
+    assert without_index(text, index) == shown
 
 
 SECRETS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN",
