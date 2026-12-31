@@ -256,7 +256,7 @@ def test_cli_run_json_through_the_stub(
     [
         (401, "authentication_error", "rejected the credentials"),
         (403, "permission_error", "did not permit the request (HTTP 403 permission_error): the key [removed] is wrong"),
-        (400, "invalid_request_error", "rejected the request"),
+        (400, "invalid_request_error", "The API rejected the request: the key [removed] is wrong"),
         (404, "not_found_error", "does not know the requested model"),
     ],
 )
