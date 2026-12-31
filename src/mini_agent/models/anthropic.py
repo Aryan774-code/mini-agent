@@ -148,7 +148,9 @@ def _translate_error(exc: Exception, secrets: Iterable[str | None] = ()) -> Mode
     if isinstance(exc, anthropic.NotFoundError):
         return ModelError("The API does not know the requested model.")
     if isinstance(exc, anthropic.BadRequestError):
-        return ModelError(f"The API rejected the request: {_without_secrets(str(exc.message), secrets)}")
+        # The SDK's own text wraps the whole reply; the server's message is enough.
+        said = _passed_on(_server_error(exc)[1], secrets) or _passed_on(str(exc.message), secrets)
+        return ModelError(f"The API rejected the request: {said}" if said else "The API rejected the request.")
     if isinstance(exc, anthropic.APIStatusError):
         return ModelError(f"The API returned HTTP {exc.status_code}.")
     if isinstance(exc, anthropic.APIConnectionError):
