@@ -140,6 +140,32 @@ def test_the_key_is_removed_from_a_message_that_is_passed_on(
     assert text == "The API rejected the request: Error code: 400 - key [removed] ([removed], [removed]) may not use this model"
 
 
+@pytest.mark.parametrize(
+    ("body", "message", "expected"),
+    [
+        ({"error": {"type": "invalid_request_error", "message": "max_tokens: too large"}}, "Error code: 400 - {...}",
+         "The API rejected the request: max_tokens: too large"),
+        ({"message": "flat shape"}, "Error code: 400 - {...}", "The API rejected the request: flat shape"),
+        ({"error": {"message": "  spread\nover\tlines \x1b]0;title\x07 "}}, "",
+         "The API rejected the request: spread over lines \\x1b]0;title\\x07"),
+        ({"error": {"message": "x" * 900}}, "", "The API rejected the request: " + "x" * 300 + "..."),
+        (None, "<html>\n\x1b[31mBad\nrequest</html>", "The API rejected the request: <html> \\x1b[31mBad request</html>"),
+        ("text", "y" * 900, "The API rejected the request: " + "y" * 300 + "..."),
+        ({"error": {"message": " \n "}}, "", "The API rejected the request."),
+    ],
+)  # fmt: skip
+def test_a_400_message_is_cleaned_and_cut_like_a_403(
+    sdk: ModuleType, body: Any, message: str, expected: str
+) -> None:
+    assert str(_translate_error(sdk.BadRequestError(message, 400, body))) == expected
+
+
+def test_a_key_across_the_cut_of_a_400_message_is_not_shown_in_part(sdk: ModuleType) -> None:
+    body = {"error": {"message": "x" * 290 + " sk-on-the-client-is-long"}}
+    text = str(_translate_error(sdk.BadRequestError("", 400, body), secrets=("sk-on-the-client-is-long",)))
+    assert "sk-on" not in text and text.endswith("x [removed]")
+
+
 def test_generate_keeps_the_clients_own_key_out_of_a_403(sdk: ModuleType) -> None:
     def create(**kwargs: Any) -> Any:
         raise _denied(sdk, {"error": {"type": "permission_error", "message": "sk-client-key is not allowed"}})

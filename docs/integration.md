@@ -268,8 +268,11 @@ mini-agent run "What is 17 * 23?" --model anthropic --base-url http://127.0.0.1:
   ANTHROPIC_API_KEY.` A 403 is a different thing, a key that was accepted asking for
   something it may not have, and reads `The API did not permit the request (HTTP 403
   permission_error): ` followed by the server's own message, for example a gateway's
-  `Model 'claude-sonnet-5-6' is not offered by this gateway`. That message is put on one
-  line and cut to 300 characters. (0.4.0 reported a 403 with the 401 sentence.)
+  `Model 'claude-sonnet-5-6' is not offered by this gateway`. (0.4.0
+  reported a 403 with the 401 sentence.)
+- **A 400** reads `The API rejected the request: ` followed by the server's own message.
+  In a 400 and a 403 that message is put on one line, control characters are written as
+  escapes such as `\x1b`, and it is cut to 300 characters.
 - **The key is never printed.** If a server repeats the key in a message that is passed
   on (a 400 or a 403), it is replaced with `[removed]`.
 - **This has been tested only against a local stub** that speaks the Messages format,
