@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.2 - 2026-12-31
+
+### Security
+
+- **On Windows, the location of the document index no longer reaches the model.** When
+  `index_path` was set and a search failed, the error showed the full path, Windows user
+  name included, because docuquery writes it with forward slashes and only the form with
+  backslashes was replaced with `<index>`. All forms are replaced now.
+- **On every system, the folder of the index is hidden too**, as `<index folder>`:
+  docuquery names files beside the index, such as `index.vectors.json`.
+- **Paths are removed from an error message before it is cut to 500 characters**, in
+  `search_documents` and `extract_invoice`. A path that lay across the cut used to be
+  shown in part.
+
 ## 0.4.1 - 2026-12-31
 
 Fixes found by running mini-agent next to the real docuquery, invoice-extractor and
