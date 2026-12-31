@@ -1,5 +1,17 @@
 # Changelog
 
+## Next release
+
+### Fixed
+
+- **The message of a 400 is cleaned and cut**, as that of a 403 already was: one line,
+  control characters escaped, at most 300 characters. A server, or a gateway named with
+  `--base-url`, could fill the screen and the trace with a text of any length. Control
+  characters were already escaped on the terminal, but reached programs that read
+  `error` from `--json` or from Python.
+- A 400 shows the server's own message, `The API rejected the request: max_tokens: too
+  large`, and no longer the SDK's text with the whole reply in it.
+
 ## 0.4.2 - 2026-12-31
 
 ### Security
