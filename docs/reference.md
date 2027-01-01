@@ -347,13 +347,15 @@ that point the real `anthropic` SDK at a stub server on `127.0.0.1`.
   `arguments.order.items[0].qty: expected integer, got str`. A `ValueError` or
   `TypeError` raised in `__post_init__` is reported the same way.
 - **Approval fails closed.** A tool marked `requires_approval` runs only after an
-  approver returns `True` or `Decision(True)`. No approver, an approver that raises, or any other answer
-  is a denial, which goes back to the model as an error result. The registry enforces
-  this, so calling `ToolRegistry.execute` directly does not skip it.
+  approver returns `True` or `Decision(True)`. No approver, an approver that raises
+  (also `SystemExit` or `asyncio.CancelledError`), or any other answer is a denial,
+  which goes back to the model as an error result. The registry enforces this, so
+  calling `ToolRegistry.execute` directly does not skip it.
 - **Tool calls never raise into the loop.** Unknown tools, invalid arguments and
-  exceptions inside a tool all become error results that are sent back to the model,
-  which can then correct itself. Every result, error messages included, is cut to
-  `max_output_chars` (4,000 by default).
+  exceptions inside a tool, `SystemExit` and `asyncio.CancelledError` included, all
+  become error results that are sent back to the model, which can then correct itself.
+  Ctrl-C (`KeyboardInterrupt`) still stops the run. Every result, error messages
+  included, is cut to `max_output_chars` (4,000 by default).
 - **Tools only run when the model stopped for tool use.** If a turn was cut off or
   refused, any tool calls in it may be incomplete, so they are not executed. They are
   never dropped silently: the trace gets an `error` entry naming them, and the run does

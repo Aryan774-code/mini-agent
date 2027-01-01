@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.5 - 2027-01-01
+
+### Fixed
+
+- **`--json` writes UTF-8 to a pipe or a file on Windows too**, as
+  [docs/integration.md](docs/integration.md) says. Python uses the code page of the
+  machine there, so an answer with `é` or `€` in it could not be read by the program
+  that had asked for it. The same holds for `mini-agent tools`.
+- **`search_documents` and `extract_invoice` read accented text correctly on Windows.**
+  A Python program they start is now told to print UTF-8 (`PYTHONIOENCODING=utf-8`,
+  unless you have set that variable). The `é` in `Café` used to reach the model as a
+  replacement character.
+- **A cancelled asyncio task inside a tool no longer ends the program.**
+  `asyncio.CancelledError` is not an ordinary exception in Python, so it passed the place
+  that turns a failing tool into an error result. It is now a tool error, like
+  `SystemExit`. An approver that raises either of them counts as a "no". Ctrl-C still
+  stops the run.
+
+### Security
+
+- **On Windows, a folder with an accent in its name is hidden from the model** like any
+  other. The name came back from the started program garbled, was not recognised, and the
+  path, Windows user name included, was shown in the error.
+
+### Changes you may notice
+
+- A program on Windows that reads the piped output of `--json` or `mini-agent tools` in
+  the code page of the machine has to read UTF-8 now.
+
 ## 0.4.4 - 2027-01-01
 
 ### Fixed

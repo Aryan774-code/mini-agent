@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from typing import Annotated, Any, Literal, Optional
@@ -291,6 +292,31 @@ def test_sys_exit_and_empty_errors_in_a_tool_become_error_results() -> None:
     assert (result.content, result.is_error) == ("quits failed: SystemExit: 3", True)
     result = registry.execute(ToolCall("c2", "silent", {}))
     assert (result.content, result.is_error) == ("silent failed", True)
+
+
+def test_a_cancelled_task_in_a_tool_is_an_error_result_and_ctrl_c_is_not() -> None:
+    @tool
+    def cancelled() -> str:
+        """Wait for a task that somebody cancels, as a timeout in a library does."""
+
+        async def main() -> None:
+            waiting = asyncio.ensure_future(asyncio.sleep(60))
+            asyncio.get_running_loop().call_soon(waiting.cancel, "gave up")
+            await waiting
+
+        asyncio.run(main())
+        return "not reached"
+
+    @tool
+    def interrupted() -> str:
+        """Be stopped with Ctrl-C."""
+        raise KeyboardInterrupt
+
+    registry = ToolRegistry([cancelled, interrupted])
+    result = registry.execute(ToolCall("c1", "cancelled", {}))
+    assert result.is_error and result.content.startswith("cancelled failed: CancelledError: ")
+    with pytest.raises(KeyboardInterrupt):
+        registry.execute(ToolCall("c2", "interrupted", {}))
 
 
 def test_execute_truncates_long_output() -> None:

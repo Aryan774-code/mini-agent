@@ -25,13 +25,23 @@ class Decision:
 Approver = Callable[[ToolCall], bool | Decision]
 
 
+def failures() -> tuple[type[BaseException], ...]:
+    """What a tool or an approver may raise without ending the run. ``KeyboardInterrupt`` is not in it.
+
+    A function, because only code that failed needs asyncio, which is slow to import.
+    """
+    from asyncio import CancelledError
+
+    return (Exception, SystemExit, CancelledError)
+
+
 def decide(call: ToolCall, approver: Approver | None) -> Decision:
-    """Ask ``approver`` about ``call``. Never raises; anything unclear is a denial."""
+    """Ask ``approver`` about ``call``. Only Ctrl-C gets through; anything unclear is a denial."""
     if approver is None:
         return Decision(False, "no approver is configured")
     try:
         answer = approver(call)
-    except Exception as exc:  # a broken approver must not let the call through
+    except failures() as exc:  # a broken approver must not let the call through
         return Decision(False, f"the approver failed: {type(exc).__name__}: {exc}")
     if isinstance(answer, Decision):
         # Only a real True counts, so Decision("no") cannot approve by being truthy.

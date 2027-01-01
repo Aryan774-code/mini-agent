@@ -20,8 +20,9 @@ mini-agent run "What do 40 gaskets at 0.85 come to?" --script examples/scenarios
 The task is an argument. With `--json` the command writes one JSON object to standard
 output when the run ends and nothing else; warnings and errors go to standard error. It
 never asks a question (see [approval](#approval-without-a-person)). The output is UTF-8
-on a pipe; on a console that cannot show a character, that character is written as a
-`\uXXXX` escape, which is still valid JSON.
+on a pipe and in a file, whatever the code page of the machine or `PYTHONIOENCODING`
+says. On a console that cannot show a character, every character outside ASCII is
+written as a `\uXXXX` escape, which is still valid JSON.
 
 This is the real output of the command above, and a test runs it again and compares.
 Only `duration_s` differs from run to run:
@@ -320,6 +321,9 @@ What both tools do:
   (`PASSED_VARIABLES` in `mini_agent/contrib/_process.py`). API keys, tokens, proxy
   settings and everything else stay behind. To hand over more, name the variables in a
   program: `make_search_documents(DIR, environment=["DOCUQUERY_EMBEDDINGS_API_KEY"])`.
+- **Read what the program prints as UTF-8.** `PYTHONIOENCODING=utf-8` is set for it
+  unless you have set that variable, so a Python program does the same on Windows. A
+  program of another kind has to print UTF-8 by itself.
 - **`extract_invoice` only takes files inside its folder.** Absolute paths, `..`, links
   that lead outside and dotfiles are refused before anything is started. Because it
   reads a file, every call goes through approval, so with `--json` it runs only with

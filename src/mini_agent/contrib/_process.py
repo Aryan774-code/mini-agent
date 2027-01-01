@@ -115,15 +115,20 @@ def find_first_program(candidates: Sequence[str], *, install_hint: str = "") -> 
 def child_environment(extra: Sequence[str] = ()) -> dict[str, str]:
     """The environment for a started program: the variables of ours that may pass.
 
+    ``PYTHONIOENCODING`` is added unless it is set: the output is read as UTF-8,
+    and a Python program on Windows would print in the code page of the machine.
+
     Args:
         extra: Names of further variables to hand over, if they are set.
     """
     allowed = PASSED_VARIABLES | {name.upper() for name in extra}
-    return {
+    passed = {
         key: value
         for key, value in os.environ.items()
         if key.upper() in allowed or key.upper().startswith(_PASSED_PREFIX)
     }
+    passed.setdefault("PYTHONIOENCODING", "utf-8")
+    return passed
 
 
 def _pump(
