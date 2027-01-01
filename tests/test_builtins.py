@@ -138,7 +138,9 @@ def test_search_finds_matches_recursively_and_ignores_case(sandbox: Path) -> Non
 def test_search_respects_pattern_and_max_results(sandbox: Path) -> None:
     search = make_file_search(sandbox)
     assert search.invoke({"query": "widget", "pattern": "*.md"}) == "sub/b.md:1: another WIDGET here"
-    assert search.invoke({"query": "widget", "max_results": 1}) == "a.txt:2: Beta widget"
+    first, note = search.invoke({"query": "widget", "max_results": 1}).splitlines()
+    assert first == "a.txt:2: Beta widget"
+    assert "there are more" in note
 
 
 def test_search_reports_no_matches(sandbox: Path) -> None:
@@ -257,3 +259,41 @@ def test_default_registry_contains_every_builtin(sandbox: Path) -> None:
     ]
     result = registry.execute(ToolCall("c1", "calculator", {"expression": "6 * 7"}))
     assert (result.content, result.is_error) == ("42", False)
+
+
+def test_search_says_when_there_are_more_matches_than_it_returns(tmp_path: Path) -> None:
+    (tmp_path / "a.log").write_text("".join(f"error {n}\n" for n in range(30)), encoding="utf-8")
+    search = make_file_search(tmp_path)
+
+    lines = search.invoke({"query": "error"}).splitlines()
+    assert len(lines) == 21
+    assert lines[19] == "a.log:20: error 19"
+    assert lines[20] == (
+        "(Stopped after 20 matching lines; there are more. "
+        "Use a larger max_results (up to 100) or a narrower query.)"
+    )
+    # Exactly as many as asked for, or fewer: the list is complete and says nothing.
+    assert len(search.invoke({"query": "error", "max_results": 30}).splitlines()) == 30
+    assert len(search.invoke({"query": "error 1"}).splitlines()) == 11
+
+
+def test_search_finds_the_extra_match_in_a_later_file(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("hit\n", encoding="utf-8")
+    search = make_file_search(tmp_path)
+    assert search.invoke({"query": "hit", "max_results": 1}) == "a.txt:1: hit"
+    (tmp_path / "b.txt").write_text("no\nhit\n", encoding="utf-8")
+    assert "there are more" in search.invoke({"query": "hit", "max_results": 1})
+
+
+def test_search_at_the_largest_limit_does_not_ask_for_a_larger_one(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("hit\n" * 101, encoding="utf-8")
+    last = make_file_search(tmp_path).invoke({"query": "hit", "max_results": 100}).splitlines()[-1]
+    assert last == "(Stopped after 100 matching lines; there are more. Use a narrower query.)"
+
+
+def test_search_reports_both_limits(tmp_path: Path) -> None:
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (tmp_path / name).write_text("hit\nhit\n", encoding="utf-8")
+    text = make_file_search(tmp_path, max_files=2).invoke({"query": "hit", "max_results": 1})
+    assert "there are more" in text
+    assert "Stopped after 2 files" in text

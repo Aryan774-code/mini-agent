@@ -68,7 +68,7 @@ source archive attached. Download the wheel and install the file:
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
-pip install mini_agent-0.4.3-py3-none-any.whl
+pip install mini_agent-0.4.4-py3-none-any.whl
 ```
 
 **Do not `pip install mini-agent` by name.** This project is not published on PyPI, so
