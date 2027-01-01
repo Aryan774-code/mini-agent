@@ -142,14 +142,20 @@ def test_the_shape_holds_for_a_run_that_fails_and_one_with_approvals(
     ]
 
 
-def test_json_mode_writes_only_json_to_stdout_in_a_real_process(tmp_path: Path) -> None:
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+@pytest.mark.parametrize("code_page", [None, "cp1252"])  # None: what this machine uses by itself
+def test_json_mode_writes_only_json_to_stdout_in_a_real_process(tmp_path: Path, code_page: str | None) -> None:
+    env = {name: value for name, value in os.environ.items() if name not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+    if code_page is not None:
+        env["PYTHONIOENCODING"] = code_page
+    command = ["run", "What do 40 gaskets at 0.85 € come to, José?", *RUN[2:], "--json"]
     done = subprocess.run(
-        [sys.executable, "-m", "mini_agent", *RUN, "--json", "--trace-out", str(tmp_path / "t.jsonl")],
+        [sys.executable, "-m", "mini_agent", *command, "--trace-out", str(tmp_path / "t.jsonl")],
         capture_output=True, stdin=subprocess.DEVNULL, env=env, check=False, timeout=60,
     )  # fmt: skip
     assert done.returncode == 0 and done.stderr == b""
     result = json.loads(done.stdout.decode("utf-8"))
+    assert result["trace"][0]["task"] == "What do 40 gaskets at 0.85 € come to, José?"
+    assert "0.85 € come to, José?".encode() in done.stdout
     assert result["answer"] == "40 gaskets come to 34.0."
 
 

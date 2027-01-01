@@ -222,6 +222,41 @@ def test_a_started_program_sees_only_the_variables_it_needs(
     assert set(SECRETS) & set(seen) == {"OPENAI_API_KEY"}
 
 
+def test_a_started_python_program_is_told_to_print_utf_8(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    assert process_module.child_environment()["PYTHONIOENCODING"] == "utf-8"
+    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")  # somebody's own choice stays
+    assert process_module.child_environment()["PYTHONIOENCODING"] == "latin-1"
+
+
+@pytest.mark.parametrize("folder", ["José", "Müller", "Zoë & 山田"])
+def test_text_and_paths_with_accents_arrive_as_they_are(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    for name in ("PYTHONIOENCODING", "PYTHONUTF8"):
+        monkeypatch.delenv(name, raising=False)
+    home = tmp_path / folder
+    home.mkdir()
+    prints = "print(json.dumps([{'source': 'menu.md', 'text': 'Caf\\u00e9 cr\\u00e8me 4 \\u20ac'}], ensure_ascii=False))"
+    search = make_search_documents(tmp_path, program=program(tmp_path, prints), index_path=home / "index.json")
+    assert search.invoke({"query": "q"}) == "[1] menu.md\n    Café crème 4 €"
+
+    fails = program(tmp_path, NAMES_THE_INDEX + "print(message, file=sys.stderr); sys.exit(2)")
+    search = make_search_documents(tmp_path, program=fails, index_path=home / "index.json")
+    with pytest.raises(ToolError) as caught:
+        search.invoke({"query": "q"})
+    assert str(caught.value) == (
+        "docuquery search failed (exit code 2): no index at <index>; "
+        "no vectors at <index folder>/index.vectors.json; <index>; denied: '<index>'"
+    )
+
+    (home / "a.txt").write_text("x", encoding="utf-8")
+    fails = program(tmp_path, "sys.exit('cannot read ' + sys.argv[1].replace(os.sep, '/'))")
+    with pytest.raises(ToolError) as caught:
+        make_extract_invoice(home, program=fails).invoke({"path": "a.txt"})
+    assert str(caught.value).endswith("(exit code 1): cannot read <folder>/a.txt")
+
+
 def test_the_second_run_of_an_older_extractor_sees_no_secrets_either(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

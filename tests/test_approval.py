@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 from pathlib import Path
@@ -94,6 +95,24 @@ def test_a_failing_approver_denies() -> None:
     result, deleted = _run(broken)
     assert deleted == []
     assert "the approver failed: RuntimeError: service down" in result.output
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError("timed out"), SystemExit("timed out")])
+def test_an_approver_that_is_cancelled_or_exits_denies(error: BaseException) -> None:
+    def leaves(call: ToolCall) -> bool:
+        raise error
+
+    result, deleted = _run(leaves)
+    assert deleted == [] and result.ok
+    assert f"the approver failed: {type(error).__name__}: timed out" in result.output
+
+
+def test_ctrl_c_in_an_approver_still_stops_the_agent() -> None:
+    def interrupted(call: ToolCall) -> bool:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        _run(interrupted)
 
 
 def test_invalid_calls_are_rejected_without_asking() -> None:

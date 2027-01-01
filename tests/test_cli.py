@@ -83,12 +83,19 @@ def test_a_damaged_notes_file_exits_two(tmp_path: Path, capsys: pytest.CaptureFi
     assert "is not a valid notes file" in capsys.readouterr().err
 
 
+class _Console(io.TextIOWrapper):
+    """A console with an old code page, as far as the program can tell."""
+
+    def isatty(self) -> bool:
+        return True
+
+
 @pytest.mark.parametrize("extra", [[], ["--json"]])
 def test_output_survives_a_console_that_cannot_print_everything(
     monkeypatch: pytest.MonkeyPatch, extra: list[str]
 ) -> None:
     raw = io.BytesIO()
-    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    monkeypatch.setattr("sys.stdout", _Console(raw, encoding="cp1252"))
     script = str(EXAMPLES / "demo.json")
     assert main(["run", "a → b", "--script", script, "--sandbox", SANDBOX, *extra]) == 0
     sys.stdout.flush()
@@ -97,6 +104,21 @@ def test_output_survives_a_console_that_cannot_print_everything(
         assert json.loads(text)["trace"][0]["task"] == "a → b"
     else:
         assert text.startswith("Task: a \\u2192 b")
+
+
+# Half a character pair has no UTF-8 form: then everything is escaped.
+@pytest.mark.parametrize(("task", "escaped"), [("Café, 5 €", False), ("Café \udc80", True)])
+def test_json_on_a_pipe_is_utf_8_whatever_the_code_page(
+    monkeypatch: pytest.MonkeyPatch, task: str, escaped: bool
+) -> None:
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="cp1252", errors="replace")
+    monkeypatch.setattr("sys.stdout", stream)
+    script = str(EXAMPLES / "demo.json")
+    assert main(["run", task, "--script", script, "--sandbox", SANDBOX, "--json"]) == 0
+    assert json.loads(raw.getvalue().decode("utf-8"))["trace"][0]["task"] == task
+    assert ("Café".encode() in raw.getvalue()) is not escaped
+    assert (stream.encoding, stream.errors) == ("cp1252", "replace")  # as the caller had it
 
 
 def test_anthropic_model_without_a_key_exits_two(
