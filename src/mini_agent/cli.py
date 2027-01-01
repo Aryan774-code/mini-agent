@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
@@ -240,15 +241,30 @@ def _printable(text: str) -> str:
     return text
 
 
-def _print_json(data: Any) -> None:
-    """Print ``data`` as JSON, falling back to ASCII when the console needs it."""
+def _json_text(data: Any) -> str:
+    """Return ``data`` as JSON, falling back to ASCII when the output encoding needs it."""
     text = json.dumps(data, indent=2, ensure_ascii=False, default=str)
     encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     try:
         text.encode(encoding)
     except UnicodeEncodeError:
         text = json.dumps(data, indent=2, default=str)
-    print(text)
+    return text
+
+
+def _print_json(data: Any) -> None:
+    """Print ``data`` as JSON: as UTF-8 on a pipe or in a file, as the console can show it otherwise."""
+    stream = sys.stdout
+    if not isinstance(stream, io.TextIOWrapper) or stream.isatty():
+        print(_json_text(data))
+        return
+    # Python uses the code page of the machine here on Windows, which the reader cannot know.
+    encoding, errors = stream.encoding, stream.errors
+    stream.reconfigure(encoding="utf-8")
+    try:
+        print(_json_text(data))
+    finally:
+        stream.reconfigure(encoding=encoding, errors=errors)
 
 
 def _output_failed(exc: OSError) -> int:

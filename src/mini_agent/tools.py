@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Union, overload
 
-from .approval import Approver, Decision, decide
+from .approval import Approver, Decision, decide, failures
 from .types import ToolCall, ToolResult
 
 _NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -607,5 +607,5 @@ class ToolRegistry:
             return item.invoke(call.arguments), False
         except ToolError as exc:
             return str(exc) or f"{call.name} failed", True
-        except (Exception, SystemExit) as exc:  # a bug in a tool must not crash the agent loop
+        except failures() as exc:  # a bug in a tool must not crash the agent loop
             return f"{call.name} failed: {type(exc).__name__}: {exc}", True
