@@ -148,7 +148,8 @@ def make_file_search(
     def search_files(query: str, pattern: str = "*", max_results: int = 20) -> str:
         """Search text files in the sandbox directory for a case-insensitive substring.
 
-        Returns matching lines as "path:line: text". Hidden files and
+        Returns matching lines as "path:line: text". A last line in brackets
+        says so when there are more than max_results. Hidden files and
         directories (names starting with ".") are not searched unless the
         tool was set up to include them.
 
@@ -164,7 +165,7 @@ def make_file_search(
         needle = query.casefold()
 
         files, more = candidates(pattern)
-        capped = f" Stopped after {max_files} files; use a narrower pattern." if more else ""
+        capped = f"Stopped after {max_files} files; use a narrower pattern." if more else ""
         matches: list[str] = []
         searched = 0
         for candidate in files:
@@ -175,14 +176,19 @@ def make_file_search(
             searched += 1
             relative = candidate.relative_to(box.root).as_posix()
             for number, line in enumerate(lines, start=1):
-                if needle in line.casefold():
-                    matches.append(f"{relative}:{number}: {line.strip()[:MAX_LINE_CHARS]}")
-                    if len(matches) >= limit:
-                        return "\n".join(matches)
+                if needle not in line.casefold():
+                    continue
+                if len(matches) == limit:  # one more than asked for: say so, or the list looks complete
+                    note = f"Stopped after {limit} matching lines; there are more. Use "
+                    if limit < MAX_RESULTS_LIMIT:
+                        note += f"a larger max_results (up to {MAX_RESULTS_LIMIT}) or "
+                    note += "a narrower query." + (f" {capped}" if capped else "")
+                    return "\n".join([*matches, f"({note})"])
+                matches.append(f"{relative}:{number}: {line.strip()[:MAX_LINE_CHARS]}")
 
         if not matches:
-            return f"No matches for {query!r} in {searched} file(s).{capped}"
-        return "\n".join(matches) + (f"\n({capped.strip()})" if capped else "")
+            return f"No matches for {query!r} in {searched} file(s).{' ' + capped if capped else ''}"
+        return "\n".join(matches) + (f"\n({capped})" if capped else "")
 
     return search_files
 
