@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.4 - 2027-01-01
+
+### Fixed
+
+- **`search_files` says when there are more matches than it returned.** It stopped at
+  `max_results` (20 unless the model asks for more) without a word, so the model could
+  take 20 lines for all of them and answer from a part. The last line now reads
+  `(Stopped after 20 matching lines; there are more. Use a larger max_results (up to
+  100) or a narrower query.)`. A complete list looks as before.
+
 ## 0.4.3 - 2026-12-31
 
 ### Fixed
