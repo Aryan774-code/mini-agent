@@ -79,7 +79,7 @@ Limits built into the tools:
 | `read_file` page | 3,500 characters; the header says where to continue |
 | File size the file tools will read | 1,000,000 bytes, UTF-8 text only |
 | Files `search_files` reads per call | 2,000 |
-| `search_files` results | `max_results`, 1 to 100 (default 20); each line cut to 200 characters |
+| `search_files` results | `max_results`, 1 to 100 (default 20), then a notice if there are more; each line cut to 200 characters |
 | Calculator expression | 200 characters; exponents up to 1,000; results up to 20,000 bits |
 | A note | 2,000 characters |
 
@@ -148,7 +148,7 @@ warning is printed at the end.
 |---|---|---|
 | `calculator` | `expression` | The value of an arithmetic expression: `+ - * / // % **`, parentheses, `pi`, `e`, `tau`, and `abs round min max sqrt floor ceil log log10 exp sin cos tan` |
 | `current_time` | none | The time in UTC with the weekday |
-| `search_files` | `query`, `pattern="*"`, `max_results=20` | Lines containing `query` (case-insensitive) as `path:line: text` |
+| `search_files` | `query`, `pattern="*"`, `max_results=20` | Lines containing `query` (case-insensitive) as `path:line: text`, with a last line in brackets if there are more than `max_results` |
 | `read_file` | `path`, `start_line=1`, `end_line=None` | The lines under a header such as `orders.txt: lines 1-5 of 5` |
 | `add_note` | `text` | `Saved note N.` |
 | `list_notes` | none | Every note with its number |
