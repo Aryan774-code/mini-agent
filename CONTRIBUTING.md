@@ -72,4 +72,5 @@ section with the date, and push a tag `vX.Y.Z` that matches. The release workflo
 the whole test workflow on the tag, stops if anything fails, checks the tag against the
 version, builds the wheel and source archive, and publishes them on
 the GitHub Releases page with that changelog section as the notes. Nothing is uploaded
-to PyPI.
+to PyPI. If that release was already published by hand, the workflow leaves it as it is
+and only adds the files it lacks.
