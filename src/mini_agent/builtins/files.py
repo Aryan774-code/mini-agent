@@ -5,13 +5,15 @@ from __future__ import annotations
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from ..tools import Tool, ToolError, tool
+from ..tools import Tool, ToolError, output_limit, tool
 
 MAX_FILE_BYTES = 1_000_000
 MAX_LINE_CHARS = 200
 MAX_RESULTS_LIMIT = 100
 #: Below the registry's default output limit, so ``read_file`` can say where to continue.
 MAX_READ_CHARS = 3500
+#: More than the longest header of ``read_file`` takes, without the path.
+_HEADER_ROOM = 130
 #: ``search_files`` stops after reading this many files, however many match the glob.
 MAX_FILES_SCANNED = 2000
 
@@ -97,6 +99,32 @@ class Sandbox:
             return False
 
 
+def _fitted(matches: list[str], note: str, capped: str) -> str:
+    """``matches`` and ``note`` as one result, with no more matches than the registry lets through.
+
+    The registry cuts a result that is too long at its end, which is where the
+    note is. So matches are left out here, as whole lines, and the note says so.
+    """
+    text = "\n".join([*matches, note] if note else matches)
+    if len(text) <= output_limit():
+        return text
+
+    def full(count: int) -> str:
+        return (
+            f"(Stopped after {count} matching lines because the result is full; there are more. "
+            f"Use a narrower query or pattern.{' ' + capped if capped else ''})"
+        )
+
+    room = output_limit() - len(full(len(matches)))
+    shown: list[str] = []
+    for match in matches:
+        room -= len(match) + 1
+        if room < 0:
+            break
+        shown.append(match)
+    return "\n".join([*shown, full(len(shown))])
+
+
 _BAD_RECURSIVE = re.compile(r"[^/\\]\*\*|\*\*[^/\\]")
 
 
@@ -149,9 +177,9 @@ def make_file_search(
         """Search text files in the sandbox directory for a case-insensitive substring.
 
         Returns matching lines as "path:line: text". A last line in brackets
-        says so when there are more than max_results. Hidden files and
-        directories (names starting with ".") are not searched unless the
-        tool was set up to include them.
+        says so when there are more than max_results, or more than fit into
+        one result. Hidden files and directories (names starting with ".")
+        are not searched unless the tool was set up to include them.
 
         Args:
             query: Text to look for.
@@ -183,12 +211,12 @@ def make_file_search(
                     if limit < MAX_RESULTS_LIMIT:
                         note += f"a larger max_results (up to {MAX_RESULTS_LIMIT}) or "
                     note += "a narrower query." + (f" {capped}" if capped else "")
-                    return "\n".join([*matches, f"({note})"])
+                    return _fitted(matches, f"({note})", capped)
                 matches.append(f"{relative}:{number}: {line.strip()[:MAX_LINE_CHARS]}")
 
         if not matches:
             return f"No matches for {query!r} in {searched} file(s).{' ' + capped if capped else ''}"
-        return "\n".join(matches) + (f"\n({capped})" if capped else "")
+        return _fitted(matches, f"({capped})" if capped else "", capped)
 
     return search_files
 
@@ -233,18 +261,21 @@ def make_file_reader(sandbox: str | Path, *, include_hidden: bool = False) -> To
         if start_line > total:
             raise ToolError(f"start_line {start_line} is past the end: {path!r} has {total} line(s)")
 
+        # The header has to be true after the registry's cut as well, so a long
+        # path or a small ``max_output_chars`` makes the page shorter.
+        page = max(1, min(MAX_READ_CHARS, output_limit() - len(path) - _HEADER_ROOM))
         wanted = lines[start_line - 1 : end_line]
         shown: list[str] = []
         size = 0
         for line in wanted:
             size += len(line) + 1
-            if size > MAX_READ_CHARS:
+            if size > page:
                 break
             shown.append(line)
         notes = []
         if not shown:  # even one line is too long: cut it rather than return nothing
-            shown = [wanted[0][:MAX_READ_CHARS]]
-            notes.append(f"line cut from {len(wanted[0])} to {MAX_READ_CHARS} characters")
+            shown = [wanted[0][:page]]
+            notes.append(f"line cut from {len(wanted[0])} to {page} characters")
         last = start_line + len(shown) - 1
         if len(shown) < len(wanted):
             notes.append(f"continue with start_line={last + 1}")
