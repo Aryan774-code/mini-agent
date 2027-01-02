@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -41,6 +40,8 @@ _PASSED_PREFIX = "LC_"
 MAX_ERROR_CHARS = 500
 _WINDOWS = os.name == "nt"
 _BATCH_SUFFIXES = (".bat", ".cmd")
+#: What Windows starts when ``PATHEXT`` is not set.
+_USUAL_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 
 
 @dataclass(frozen=True)
@@ -99,13 +100,45 @@ def without_machine(text: str, command: Sequence[str]) -> str:
     return text
 
 
+def _located(name: str) -> str | None:
+    """The absolute path of the program ``name``, or ``None``.
+
+    Not ``shutil.which``: on Windows that looks in the current folder before
+    ``PATH``, and it takes an empty or relative entry of ``PATH`` as a place
+    below the current folder. That folder may hold files of somebody else, so a
+    bare name is looked up in the absolute entries only. A name with a folder in
+    it (``./tool``) is a path, taken from the current folder; it is made absolute
+    here because the program is started in another one.
+    """
+    if os.path.dirname(name):
+        places = [os.path.abspath(name)]
+    else:
+        folders = os.environ.get("PATH", os.defpath).split(os.pathsep)
+        places = [os.path.join(folder, name) for folder in folders if PurePath(folder).is_absolute()]
+    endings = [""]
+    if _WINDOWS:
+        endings = [ending for ending in os.environ.get("PATHEXT", "").split(os.pathsep) if ending]
+        endings = endings or _USUAL_PATHEXT.split(";")
+        if name.lower().endswith(tuple(ending.lower() for ending in endings)):
+            endings.insert(0, "")
+    for place in places:
+        for ending in endings:
+            try:
+                if os.path.isfile(place + ending) and os.access(place + ending, os.X_OK):
+                    return place + ending
+            except ValueError:  # a null byte
+                continue
+    return None
+
+
 def find_program(program: str | Sequence[str], *, install_hint: str = "") -> list[str]:
     """Return the start of the command line for ``program``, with its full path.
 
     Args:
-        program: A program name looked up on ``PATH``, a path to a program, or
-            a list whose first item is one of those and whose other items are
-            arguments that always come first (``[sys.executable, "-m", "docuquery"]``).
+        program: A program name looked up on ``PATH`` (never in the current
+            folder), a path to a program, or a list whose first item is one of
+            those and whose other items are arguments that always come first
+            (``[sys.executable, "-m", "docuquery"]``).
         install_hint: Added to the error when the program is missing.
 
     Raises:
@@ -117,7 +150,7 @@ def find_program(program: str | Sequence[str], *, install_hint: str = "") -> lis
     if not parts or not parts[0].strip():
         raise ToolError("no program is configured")
     shown = Path(parts[0]).name or parts[0]  # the model has no use for the rest of a path
-    found = shutil.which(parts[0])
+    found = _located(parts[0])
     if found is None:
         hint = f" {install_hint}" if install_hint else ""
         raise ToolError(f"The program {shown!r} was not found on PATH.{hint}")
@@ -132,7 +165,7 @@ def find_program(program: str | Sequence[str], *, install_hint: str = "") -> lis
 def find_first_program(candidates: Sequence[str], *, install_hint: str = "") -> list[str]:
     """Like :func:`find_program` for the first of several names that exists."""
     for name in candidates:
-        if shutil.which(name) is not None:
+        if _located(name) is not None:
             return find_program(name, install_hint=install_hint)
     names = " or ".join(repr(name) for name in candidates)
     hint = f" {install_hint}" if install_hint else ""
