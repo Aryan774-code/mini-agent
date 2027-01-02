@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import time
@@ -130,13 +131,24 @@ def test_on_event_sees_every_event_as_it_happens() -> None:
     assert seen == ["task", "model", "tool_call", "tool_result", "model", "finish"]
 
 
-def test_a_failing_hook_does_not_stop_the_run() -> None:
+@pytest.mark.parametrize("error", [RuntimeError("display broke"), asyncio.CancelledError("display broke")])
+def test_a_failing_hook_does_not_stop_the_run(error: BaseException) -> None:
     def hook(event: TraceEvent) -> None:
-        raise RuntimeError("display broke")
+        raise error
 
     model = ScriptedModel([{"tool_calls": [{"name": "echo", "arguments": {"text": "x"}}]}, {"text": "done"}])
     result = Agent(model, ToolRegistry([echo]), on_event=hook).run("go")
     assert result.ok and len(result.trace.events) == 6
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_ctrl_c_or_an_exit_in_a_hook_still_stops_the_run(stop: type[BaseException]) -> None:
+    def hook(event: TraceEvent) -> None:
+        if event.kind == "model":
+            raise stop
+
+    with pytest.raises(stop):
+        Agent(ScriptedModel([{"text": "done"}]), ToolRegistry([echo]), on_event=hook).run("go")
 
 
 def test_rendering_event_by_event_matches_the_whole_transcript() -> None:
