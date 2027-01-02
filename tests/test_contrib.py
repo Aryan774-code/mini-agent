@@ -192,6 +192,91 @@ def test_the_index_is_hidden_however_a_program_writes_it(index: PurePath, text: 
     assert without_index(text, index) == shown
 
 
+@pytest.mark.parametrize("which", ["search_documents", "extract_invoice"])
+def test_a_module_that_is_not_installed_does_not_show_where_python_is(tmp_path: Path, which: str) -> None:
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    missing = [sys.executable, "-m", "no_such_module_here"]
+    if which == "search_documents":
+        made, arguments = make_search_documents(tmp_path, program=missing), {"query": "q"}
+    else:
+        made, arguments = make_extract_invoice(tmp_path, program=missing), {"path": "a.txt"}
+    with pytest.raises(ToolError) as caught:
+        made.invoke(arguments)
+    shown = str(caught.value)
+    assert shown.endswith("No module named no_such_module_here")
+    for place in (Path(sys.executable).parent, Path.home(), tmp_path):
+        assert str(place).lower() not in shown.lower()
+        assert place.as_posix().lower() not in shown.lower()
+
+
+# What a program may print: its own file, one it was told to use, and something in the home folder.
+NAMES_PLACES = """
+home = os.path.expanduser('~')
+places = [sys.executable, os.path.abspath(sys.argv[0]), os.path.join(home, 'lib', 'x.py')]
+places += [repr(p) for p in places] + [p.replace(os.sep, '/') for p in places]
+if os.name == 'nt':
+    places += [p.upper() for p in places] + [p.lower() for p in places]
+message = ' | '.join(places)
+"""
+
+
+@pytest.mark.parametrize("ending", [
+    "print(message, file=sys.stderr); sys.exit(2)",
+    "print(json.dumps({'status': 'error', 'error': message})); sys.exit(2)",
+])
+@pytest.mark.parametrize("which", ["search_documents", "extract_invoice"])
+def test_a_failed_program_does_not_show_where_it_or_the_home_folder_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str, ending: str
+) -> None:
+    home, work = tmp_path / "Some User", tmp_path / "work"
+    home.mkdir()
+    work.mkdir()
+    (work / "a.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(process_module, "MAX_ERROR_CHARS", 100_000)
+    command = program(tmp_path, NAMES_PLACES + ending)
+    if which == "search_documents":
+        made, arguments = make_search_documents(work, program=command), {"query": "q"}
+    else:
+        made, arguments = make_extract_invoice(work, program=command), {"path": "a.txt"}
+    with pytest.raises(ToolError) as caught:
+        made.invoke(arguments)
+    shown = str(caught.value)
+    assert "stand_in.py" in shown and "~" in shown and Path(sys.executable).name in shown
+    for place in (Path(sys.executable).parent, tmp_path, home):
+        for form in (str(place), place.as_posix(), str(place).replace("\\", "\\\\")):
+            assert form.lower() not in shown.lower()
+    assert "some user" not in shown.lower()
+
+
+@pytest.mark.parametrize(("text", "shown"), [
+    ("C:\\Users\\Zo\u00eb\\py\\python.exe: No module named docuquery", "python.exe: No module named docuquery"),
+    ("c:/users/ZO\u00cb/PY/python.EXE: no", "python.exe: no"),
+    ("File 'C:\\\\Users\\\\Zo\u00eb\\\\lib\\\\x.py'", "File '~\\\\lib\\\\x.py'"),
+    ("C:/Users/Zo\u00eb\\mixed/x.py, C:\\Users\\Zo\u00eb", "~\\mixed/x.py, ~"),
+    ("C:\\Users\\Zo\u00ebtrope\\x D:\\Users\\x", "C:\\Users\\Zo\u00ebtrope\\x D:\\Users\\x"),
+])
+def test_windows_places_are_hidden_in_every_spelling(text: str, shown: str) -> None:
+    hide = process_module.without_path
+    text = hide(text, PureWindowsPath("C:\\Users\\Zo\u00eb\\py\\python.exe"), "python.exe")
+    assert hide(text, PureWindowsPath("C:\\Users\\Zo\u00eb"), "~", whole=True) == shown
+
+
+@posix_only
+@pytest.mark.parametrize(("home", "text", "shown"), [
+    ("/home/al", "/home/al/x /home/alice/x '/home/al'", "~/x /home/alice/x '~'"),
+    ("/root", "/srv/root/x --dir=/root/y", "/srv/root/x --dir=~/y"),
+    ("/", "/usr/lib/x.py", "/usr/lib/x.py"),
+    ("/home/al", "/HOME/AL/x", "/HOME/AL/x"),  # another place here
+])
+def test_the_home_folder_is_hidden_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch, home: str, text: str, shown: str
+) -> None:
+    monkeypatch.setenv("HOME", home)
+    assert process_module.without_machine(text, ["python", "-m", "x"]) == shown
+
+
 SECRETS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN",
            "DATABASE_URL", "HTTPS_PROXY", "SOMETHING_NOBODY_LISTED")
 
@@ -358,6 +443,12 @@ def test_a_missing_program_is_a_clear_tool_error_and_the_run_goes_on() -> None:
         find_program([])
 
 
+def test_a_missing_program_given_as_a_path_is_named_without_its_folder(tmp_path: Path) -> None:
+    with pytest.raises(ToolError) as caught:
+        find_program([str(tmp_path / "gone-program"), "-m", "docuquery"])
+    assert str(caught.value) == "The program 'gone-program' was not found on PATH."
+
+
 def test_extract_invoice_names_both_programs_when_neither_is_installed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -499,7 +590,17 @@ def test_a_partial_result_goes_to_the_model_with_its_failures(tmp_path: Path) ->
     assert str(tmp_path.resolve()) not in result.content
 
 
-@pytest.mark.parametrize("written", ["D:\\work\\in", "D:/work/in", "D:\\\\work\\\\in"])
+def test_the_failures_of_a_partial_result_survive_the_cut_of_a_long_invoice(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    invoice = {"invoice_number": "P1", "line_items": [{"description": "x" * 50, "quantity": n} for n in range(200)]}
+    failure = {"source": "a.txt", "kind": "unreadable", "reason": "page 2 cannot be read"}
+    body = envelope("partial", 3, invoices=[invoice], failures=[failure])
+    registry = ToolRegistry([make_extract_invoice(tmp_path, program=program(tmp_path, body), requires_approval=False)])
+    content = registry.execute(ToolCall("c1", "extract_invoice", {"path": "a.txt"})).content
+    assert "[truncated" in content and "page 2 cannot be read" in content and '"P1"' in content
+
+
+@pytest.mark.parametrize("written", ["D:\\work\\in", "D:/work/in", "D:\\\\work\\\\in", "d:\\Work\\IN", "D:/work\\in"])
 def test_a_windows_folder_is_hidden_however_a_program_writes_it(written: str) -> None:
     folder = PureWindowsPath("D:\\work\\in")
     assert without_folder(f"cannot read {written}: {written}", folder) == "cannot read <folder>: <folder>"

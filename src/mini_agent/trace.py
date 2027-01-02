@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from .approval import failures
+
 EventKind = Literal["task", "model", "tool_call", "approval", "tool_result", "error", "finish"]
 
 # Characters that can move the cursor, recolour or re-order text on a terminal:
@@ -125,7 +127,9 @@ class Trace:
         events: Events to start from.
         on_event: Called with each event as soon as it is recorded, so a caller
             can show progress while the run is still going. An exception raised
-            by the hook is swallowed: a broken display must not stop the run.
+            by the hook, ``asyncio.CancelledError`` included, is swallowed: a
+            broken display must not stop the run. ``KeyboardInterrupt`` and
+            ``SystemExit`` are not.
         clock: Source of event timestamps (seconds since the epoch).
     """
 
@@ -142,7 +146,7 @@ class Trace:
         if self.on_event is not None:
             try:
                 self.on_event(event)
-            except Exception:  # noqa: S110 - see the class docstring
+            except failures(exits=False):  # see the class docstring
                 pass
         return event
 

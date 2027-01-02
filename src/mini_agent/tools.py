@@ -15,12 +15,15 @@ import re
 import types
 import typing
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Union, overload
 
 from .approval import Approver, Decision, decide, failures
 from .types import ToolCall, ToolResult
 
+DEFAULT_MAX_OUTPUT_CHARS = 4000
+_OUTPUT_LIMIT = ContextVar("output_limit", default=DEFAULT_MAX_OUTPUT_CHARS)
 _NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PRIMITIVES: dict[type, str] = {str: "string", int: "integer", float: "number", bool: "boolean"}
 _JSON_TYPES: dict[str, tuple[type, ...]] = {
@@ -40,6 +43,16 @@ class ToolError(Exception):
     The message is shown to the model, so it should say what went wrong and,
     where possible, how to fix the call.
     """
+
+
+def output_limit() -> int:
+    """How many characters of its result the running tool gets through to the model.
+
+    That is the ``max_output_chars`` of the registry that runs the tool, or the
+    default when the tool is called directly. A tool that says at the end of
+    its result that there is more has to stay below it, or the cut removes that.
+    """
+    return _OUTPUT_LIMIT.get()
 
 
 # --- JSON Schema from type hints ---------------------------------------------
@@ -507,7 +520,9 @@ class ToolRegistry:
         ValueError: if ``max_output_chars`` is negative.
     """
 
-    def __init__(self, tools: Sequence[Tool] = (), *, max_output_chars: int = 4000) -> None:
+    def __init__(
+        self, tools: Sequence[Tool] = (), *, max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS
+    ) -> None:
         if max_output_chars < 0:
             raise ValueError("max_output_chars must not be negative")
         self._tools: dict[str, Tool] = {}
@@ -589,7 +604,11 @@ class ToolRegistry:
         A tool that requires approval only runs when ``decision`` approves it.
         Every result, including an error message, is cut to ``max_output_chars``.
         """
-        content, is_error = self._run(call, decision)
+        token = _OUTPUT_LIMIT.set(self.max_output_chars)
+        try:
+            content, is_error = self._run(call, decision)
+        finally:
+            _OUTPUT_LIMIT.reset(token)
         return ToolResult(call.id, call.name, self._capped(content), is_error)
 
     def _run(self, call: ToolCall, decision: Decision | None) -> tuple[str, bool]:

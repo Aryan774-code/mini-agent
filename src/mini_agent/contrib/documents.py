@@ -8,7 +8,7 @@ from pathlib import Path, PurePath
 from typing import Any
 
 from ..tools import Tool, ToolError, tool
-from ._process import find_program, run_program, without_path
+from ._process import find_program, run_program, without_machine, without_path
 
 DEFAULT_PROGRAM = "docuquery"
 MAX_TOP_K = 20
@@ -127,10 +127,6 @@ def make_search_documents(
         index = Path(index_path).resolve()
         fixed = ["--index", str(index), *fixed]
 
-    def scrub(text: str) -> str:
-        """Keep the index's location on this machine out of what the model sees."""
-        return text if index is None else without_index(text, index)
-
     @tool
     def search_documents(query: str, top_k: int = 5) -> str:
         """Search the indexed documents and return the best-matching passages.
@@ -150,14 +146,23 @@ def make_search_documents(
         count = max(1, min(int(top_k), MAX_TOP_K))
         command = find_program(program, install_hint=_INSTALL_HINT)
         # "--" ends the options, so a query that starts with a dash is still a query.
-        command += ["search", "--json", "--top-k", str(count), *fixed, "--", query]
+        arguments = ["search", "--json", "--top-k", str(count), *fixed, "--", query]
         result = run_program(
-            command,
+            [*command, *arguments],
             cwd=directory,
             timeout=timeout,
             max_output_bytes=max_output_bytes,
             environment=environment,
         )
+
+        def scrub(text: str) -> str:
+            """Keep the index's location, and the program's, out of what the model sees."""
+            if index is not None:
+                text = without_index(text, index)
+            elif directory != directory.parent:  # the program looks for the index in there
+                text = without_path(text, directory, "<index folder>")
+            return without_machine(text, [*command, *fixed])
+
         try:
             data = json.loads(result.stdout)
         except (ValueError, RecursionError) as exc:

@@ -10,7 +10,8 @@ import pytest
 
 from mini_agent.builtins import make_file_reader, make_file_search
 from mini_agent.builtins.files import MAX_FILE_BYTES, MAX_READ_CHARS
-from mini_agent.tools import ToolError
+from mini_agent.tools import ToolError, ToolRegistry
+from mini_agent.types import ToolCall
 
 
 @pytest.fixture
@@ -117,3 +118,25 @@ def test_long_files_can_be_read_page_by_page(sandbox: Path) -> None:
         collected += body
         start = len(collected) + 1 if f"(continue with start_line={len(collected) + 1})" in header else None
     assert collected == lines
+
+
+@pytest.mark.parametrize("max_output_chars", [300, 1000, 4000, 20_000])
+@pytest.mark.parametrize("path", ["long.txt", "./" * 300 + "long.txt"])
+def test_the_header_is_true_whatever_the_output_limit_is(
+    sandbox: Path, path: str, max_output_chars: int
+) -> None:
+    if len(path) + 150 > max_output_chars:
+        pytest.skip("not even the header fits")
+    lines = [f"line {n} " + "x" * 90 for n in range(1, 61)]
+    (sandbox / "long.txt").write_text("\n".join(lines), encoding="utf-8")
+    registry = ToolRegistry([make_file_reader(sandbox)], max_output_chars=max_output_chars)
+
+    collected: list[str] = []
+    while len(collected) < len(lines):
+        start = len(collected) + 1
+        call = ToolCall("c1", "read_file", {"path": path, "start_line": start})
+        header, *body = registry.execute(call).content.split("\n")
+        assert body and f"lines {start}-{start + len(body) - 1} of 60" in header
+        assert body == lines[start - 1 : start - 1 + len(body)]  # nothing is cut off at the end
+        collected += body
+        assert ("continue with start_line=" in header) == (len(collected) < len(lines))

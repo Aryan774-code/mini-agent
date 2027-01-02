@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -10,7 +11,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from io import BufferedReader
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PureWindowsPath
 
 from ..tools import ToolError
 
@@ -60,16 +61,41 @@ class ProgramOutput:
         return " ".join(text.split())[-MAX_ERROR_CHARS:]
 
 
-def without_path(text: str, path: PurePath, name: str) -> str:
+def without_path(text: str, path: PurePath, name: str, *, whole: bool = False) -> str:
     """``text`` with the location ``path`` replaced by ``name``.
 
     On Windows a program may print the same path with backslashes, with
     doubled backslashes (a quoted path) or, like docuquery and
-    invoice-extractor, with forward slashes.
+    invoice-extractor, with forward slashes, and in upper or lower case.
+    With ``whole``, a longer name that only starts or ends like ``path`` is left alone.
     """
     native = str(path)
-    for form in (native.replace("\\", "\\\\"), native, path.as_posix()):
-        text = text.replace(form, name)
+    if isinstance(path, PureWindowsPath):
+        pattern = r"[\\/]+".join(re.escape(part) for part in native.split("\\"))
+        flags = re.IGNORECASE
+    else:
+        pattern = "|".join(re.escape(form) for form in (native.replace("\\", "\\\\"), native))
+        flags = re.NOFLAG
+    if whole:
+        pattern = rf"(?<![\w.-])(?:{pattern})(?![\w-])"
+    return re.sub(pattern, lambda _: name, text, flags=flags)
+
+
+def without_machine(text: str, command: Sequence[str]) -> str:
+    """``text`` without where the parts of ``command`` and the home folder are on this machine.
+
+    Python, for one, names itself with its full path in its errors, and that
+    often holds the user's name. A program or file named in ``command`` keeps
+    its own name only, and the home folder becomes ``~``.
+    """
+    for part in command:
+        path = Path(part)
+        if path.is_absolute() and path.name:
+            text = without_path(text, path, path.name)
+    home = os.path.expanduser("~")
+    for place in (Path(home), Path(os.path.realpath(home))):
+        if place.is_absolute() and place != place.parent:  # "/" is in every path
+            text = without_path(text, place, "~", whole=True)
     return text
 
 
@@ -90,13 +116,14 @@ def find_program(program: str | Sequence[str], *, install_hint: str = "") -> lis
     parts = [program] if isinstance(program, str) else [str(item) for item in program]
     if not parts or not parts[0].strip():
         raise ToolError("no program is configured")
+    shown = Path(parts[0]).name or parts[0]  # the model has no use for the rest of a path
     found = shutil.which(parts[0])
     if found is None:
         hint = f" {install_hint}" if install_hint else ""
-        raise ToolError(f"The program {parts[0]!r} was not found on PATH.{hint}")
+        raise ToolError(f"The program {shown!r} was not found on PATH.{hint}")
     if _WINDOWS and found.lower().endswith(_BATCH_SUFFIXES):
         raise ToolError(
-            f"The program {parts[0]!r} is a batch file, which cannot be given arguments safely. "
+            f"The program {shown!r} is a batch file, which cannot be given arguments safely. "
             "Configure the real program instead, for example a Python interpreter with '-m'."
         )
     return [found, *parts[1:]]

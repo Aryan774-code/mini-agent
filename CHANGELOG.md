@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.4.6 - 2027-01-02
+
+### Fixed
+
+- **The "there are more" line of `search_files` was cut off when the matches were long.**
+  A tool result is cut to 4,000 characters at its end, where that line is. So 20 matches
+  of 200 characters, or 100 shorter ones, still looked like the whole list. The tool now
+  returns only as many whole lines as fit and then says so: `(Stopped after 18 matching
+  lines because the result is full; there are more. Use a narrower query or pattern.)`.
+  It follows `ToolRegistry(max_output_chars=...)`.
+- **The header of `read_file` could name lines that were cut off**, with a very long path
+  or a `max_output_chars` below about 3,600. The page is now shorter in these cases.
+- **`asyncio.CancelledError` from the model or the `on_event` hook no longer ends the
+  program.** 0.4.5 covered tools and approvers only. The run now ends with `model_error`,
+  and a hook that raises is ignored, as the reference says. Ctrl-C still stops the run, and
+  so does `sys.exit()` in the model or the hook, which a signal handler may call.
+- **The `failures` of a partial invoice could be cut off** behind a long invoice. They now
+  come before it.
+
+### Security
+
+- **The model was shown where Python is installed**, often with the user name in it, when
+  `search_documents` or `extract_invoice` was set up as `["python", "-m", ...]` and the
+  module was missing. In the errors of these programs the program's own path is now cut
+  to its name and the home folder is shown as `~`. A configured program that does not
+  exist is named without its folder too.
+- On Windows, a path in such an error is now also hidden when it is written in another
+  case or with mixed slashes.
+
+### Changes you may notice
+
+- A search with long matches returns fewer lines than before, all of them whole.
+
 ## 0.4.5 - 2027-01-01
 
 ### Fixed

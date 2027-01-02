@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -134,6 +135,62 @@ def test_model_failure_ends_the_run_cleanly() -> None:
     assert (result.stopped, result.steps) == ("model_error", 2)
     assert result.error == "ModelError: The script has no more steps"
     assert result.trace.of_kind("error")[0].data["message"] == result.error
+
+
+class FailingModel:
+    """Raises the given error instead of answering."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def generate(self, request: ModelRequest) -> ModelResponse:
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError("gave up"), RuntimeError("gave up")])
+def test_a_model_that_is_cancelled_ends_the_run_cleanly(error: BaseException) -> None:
+    result = Agent(FailingModel(error)).run("go")
+    assert (result.stopped, result.steps) == ("model_error", 1)
+    assert result.error == f"{type(error).__name__}: gave up"
+    assert [event.kind for event in result.trace.events] == ["task", "error", "finish"]
+
+
+def test_a_signal_handler_can_still_exit_while_the_model_answers() -> None:
+    with pytest.raises(SystemExit):
+        Agent(FailingModel(SystemExit(143))).run("go")
+
+
+def test_ctrl_c_while_the_model_answers_still_stops_the_run() -> None:
+    seen: list[dict[str, Any]] = []
+    agent = Agent(FailingModel(KeyboardInterrupt()), on_event=lambda event: seen.append(event.data))
+    with pytest.raises(KeyboardInterrupt):
+        agent.run("go")
+    assert seen[-1]["stopped"] == "interrupted"
+
+
+def test_cancelling_the_task_an_agent_runs_in_still_cancels_that_task() -> None:
+    async def main() -> list[str]:
+        ended: list[str] = []
+
+        async def work() -> None:
+            task = asyncio.current_task()
+            assert task is not None
+
+            class Cancelling(FailingModel):
+                def generate(self, request: ModelRequest) -> ModelResponse:
+                    task.cancel()  # as a timeout would, while the run is going
+                    return ModelResponse(text="done")
+
+            ended.append(Agent(Cancelling(RuntimeError())).run("go").stopped)
+            await asyncio.sleep(0)
+            ended.append("not cancelled")
+
+        running = asyncio.ensure_future(work())
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        return ended
+
+    assert asyncio.run(main()) == ["completed"]
 
 
 class OneShotModel:

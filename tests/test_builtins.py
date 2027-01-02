@@ -19,7 +19,7 @@ from mini_agent.builtins import (
     make_file_search,
     make_notes_tools,
 )
-from mini_agent.tools import ToolError
+from mini_agent.tools import ToolError, ToolRegistry
 from mini_agent.types import ToolCall
 
 # --- calculator -------------------------------------------------------------
@@ -297,3 +297,48 @@ def test_search_reports_both_limits(tmp_path: Path) -> None:
     text = make_file_search(tmp_path, max_files=2).invoke({"query": "hit", "max_results": 1})
     assert "there are more" in text
     assert "Stopped after 2 files" in text
+
+
+@pytest.mark.parametrize("line_length", [10, 70, 199, 215, 1500])
+@pytest.mark.parametrize("max_results", [5, 20, 100])
+@pytest.mark.parametrize("max_output_chars", [600, 4000, 9000])
+def test_search_never_loses_the_notice_to_the_output_limit(
+    tmp_path: Path, line_length: int, max_results: int, max_output_chars: int
+) -> None:
+    (tmp_path / "a.log").write_text(
+        "".join(f"error {n} ".ljust(line_length, "x") + "\n" for n in range(500)), encoding="utf-8"
+    )
+    registry = ToolRegistry([make_file_search(tmp_path)], max_output_chars=max_output_chars)
+    call = ToolCall("c1", "search_files", {"query": "error", "max_results": max_results})
+    content = registry.execute(call).content
+
+    assert len(content) <= max_output_chars and "[truncated" not in content
+    *matches, note = content.split("\n")
+    assert note.startswith(f"(Stopped after {len(matches)} matching lines") and "there are more" in note
+    # Whole lines, from the first one on, and never fewer than would have fitted.
+    expected = [f"error {n} ".ljust(line_length, "x").strip()[:200] for n in range(len(matches))]
+    assert matches == [f"a.log:{n}: {text}" for n, text in enumerate(expected, start=1)]
+    if len(matches) < max_results:
+        assert "because the result is full" in note and "max_results" not in note
+        assert len(content) + len(matches[-1]) + 1 > max_output_chars - 2
+
+
+def test_a_search_that_is_complete_but_too_long_says_so(tmp_path: Path) -> None:
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (tmp_path / name).write_text(("hit " + "x" * 190 + "\n") * 15, encoding="utf-8")
+    registry = ToolRegistry([make_file_search(tmp_path, max_files=2)])
+    content = registry.execute(
+        ToolCall("c1", "search_files", {"query": "hit", "max_results": 50})
+    ).content
+    last = content.splitlines()[-1]
+    assert len(content) <= 4000 and "because the result is full; there are more" in last
+    assert last.endswith("Stopped after 2 files; use a narrower pattern.)")
+
+
+def test_a_search_result_that_fits_exactly_is_left_alone(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("hit one\nhit two\n", encoding="utf-8")
+    text = "a.txt:1: hit one\na.txt:2: hit two"
+    call = ToolCall("c1", "search_files", {"query": "hit"})
+    for spare in (0, 1):
+        registry = ToolRegistry([make_file_search(tmp_path)], max_output_chars=len(text) + spare)
+        assert registry.execute(call).content == text
