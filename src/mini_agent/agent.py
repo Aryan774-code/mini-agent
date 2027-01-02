@@ -16,7 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from .approval import Approver, Decision
+from .approval import Approver, Decision, failures
 from .memory import ConversationMemory
 from .models.base import Model, ModelError
 from .tools import ToolRegistry
@@ -152,7 +152,7 @@ class Agent:
                 try:
                     response = self.model.generate(request)
                     step_usage = _checked_usage(response)
-                except Exception as exc:  # any model failure ends the run cleanly
+                except failures(exits=False) as exc:  # any model failure ends the run cleanly
                     message = f"{type(exc).__name__}: {exc}"
                     trace.add(step, "error", message=message)
                     return finish("model_error", step, message)
