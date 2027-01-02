@@ -93,7 +93,8 @@ program, for example `'["python", "-m", "docuquery"]'`.
 prints one object; the list of events it used to print is under `trace`.
 
 **A tool result ends with `... [truncated N characters]`.** Tool output is cut to 4,000
-characters. With `read_file`, ask for a line range; its header says where to continue.
+characters. With `read_file`, ask for a line range; its header says where to continue. `search_files`
+stays below the limit and says in its last line when there are more matches.
 
 **`Cannot read '.env': hidden files (names starting with '.') are not available`.**
 Dotfiles are refused unless you pass `--include-hidden`. Read

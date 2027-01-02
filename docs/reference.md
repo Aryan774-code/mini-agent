@@ -76,10 +76,10 @@ Limits built into the tools:
 | Limit | Value |
 |---|---|
 | Tool output sent to the model | 4,000 characters (`ToolRegistry(max_output_chars=...)`), then a notice saying how much was cut |
-| `read_file` page | 3,500 characters; the header says where to continue |
+| `read_file` page | 3,500 characters, or less with a smaller `max_output_chars`; the header says where to continue |
 | File size the file tools will read | 1,000,000 bytes, UTF-8 text only |
 | Files `search_files` reads per call | 2,000 |
-| `search_files` results | `max_results`, 1 to 100 (default 20), then a notice if there are more; each line cut to 200 characters |
+| `search_files` results | `max_results`, 1 to 100 (default 20), or as many whole lines as fit into the tool output, then a notice if there are more; each line cut to 200 characters |
 | Calculator expression | 200 characters; exponents up to 1,000; results up to 20,000 bits |
 | A note | 2,000 characters |
 
@@ -148,7 +148,7 @@ warning is printed at the end.
 |---|---|---|
 | `calculator` | `expression` | The value of an arithmetic expression: `+ - * / // % **`, parentheses, `pi`, `e`, `tau`, and `abs round min max sqrt floor ceil log log10 exp sin cos tan` |
 | `current_time` | none | The time in UTC with the weekday |
-| `search_files` | `query`, `pattern="*"`, `max_results=20` | Lines containing `query` (case-insensitive) as `path:line: text`, with a last line in brackets if there are more than `max_results` |
+| `search_files` | `query`, `pattern="*"`, `max_results=20` | Lines containing `query` (case-insensitive) as `path:line: text`, with a last line in brackets if there are more than `max_results`, or more than fit into the tool output |
 | `read_file` | `path`, `start_line=1`, `end_line=None` | The lines under a header such as `orders.txt: lines 1-5 of 5` |
 | `add_note` | `text` | `Saved note N.` |
 | `list_notes` | none | Every note with its number |
@@ -299,7 +299,10 @@ To run a task from another program and get one JSON-ready dict back, use
 `mini_agent.run_task`; see [integration.md](integration.md#from-python).
 
 A model must return a `ModelResponse`. Anything else, or one whose fields have the wrong
-types, ends the run with `model_error`, as an exception raised by `generate` does.
+types, ends the run with `model_error`, as an exception raised by `generate` does,
+`asyncio.CancelledError` included. `SystemExit` is passed on, so a signal handler that
+calls `sys.exit()` while the model answers ends the program. While a tool runs it does
+not: there it becomes an error result. `KeyboardInterrupt` stops the run everywhere.
 
 `Agent.run` re-raises `KeyboardInterrupt` after recording the `error` and `finish`
 events, so a caller's own `on_event` hook sees the run end.

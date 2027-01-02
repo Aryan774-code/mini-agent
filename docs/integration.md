@@ -299,7 +299,7 @@ relative `PATH` is taken from the directory mini-agent was started in and handed
 an absolute path. Whether the file exists is left to docuquery, so an index that is
 missing is a tool error on each search, not an error when mini-agent starts.
 The model does not see where the index is: in error messages its path is replaced with
-`<index>` and its folder with `<index folder>`.
+`<index>` and its folder with `<index folder>` (without `--docuquery-index`, that is `DIR`).
 `--docuquery-program` and `--invoice-program` name a different
 program: a name on `PATH`, a path, or a JSON list that also gives the first arguments,
 such as `'["python", "-m", "docuquery"]'`.
@@ -321,6 +321,9 @@ What both tools do:
   (`PASSED_VARIABLES` in `mini_agent/contrib/_process.py`). API keys, tokens, proxy
   settings and everything else stay behind. To hand over more, name the variables in a
   program: `make_search_documents(DIR, environment=["DOCUQUERY_EMBEDDINGS_API_KEY"])`.
+- **Hide where things are.** In the error messages of the program, its own path and that of
+  a script or file you named on its command line are cut to their last part
+  (`python.exe`), your home folder becomes `~`, and the invoice folder `<folder>`.
 - **Read what the program prints as UTF-8.** `PYTHONIOENCODING=utf-8` is set for it
   unless you have set that variable, so a Python program does the same on Windows. A
   program of another kind has to print UTF-8 by itself.
@@ -329,7 +332,8 @@ What both tools do:
   reads a file, every call goes through approval, so with `--json` it runs only with
   `--approve allow`.
 
-What comes back to the model is cut to the registry's usual 4,000 characters.
+What comes back to the model is cut to the registry's usual 4,000 characters. The
+`failures` of a `partial` invoice come before the invoice, so a long one does not hide them.
 
 **What these tools expect of the other programs.** They were written against what those
 projects document and promise, and are tested here only with stand-in programs
