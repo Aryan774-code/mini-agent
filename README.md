@@ -68,7 +68,7 @@ source archive attached. Download the wheel and install the file:
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
-pip install mini_agent-0.4.6-py3-none-any.whl
+pip install mini_agent-0.4.7-py3-none-any.whl
 ```
 
 **Do not `pip install mini-agent` by name.** This project is not published on PyPI, so
@@ -254,8 +254,8 @@ text output, the wording of messages, and what the optional tools hand to the mo
 
 - **The scripted model does not reason.** It replays text and tool calls from a
   file. It demonstrates the runtime, not intelligence.
-- **The Anthropic adapter is untested against the real API**, and the symlink
-  protection for file access is untested on Windows, as described above.
+- **The Anthropic adapter is untested against the real API**, and on Windows the link
+  protection for file access is tested with folder junctions, not with symlinks.
 - **The base URL setting and the optional tools are untested against the real thing**:
   only against a stub server on `127.0.0.1` and stand-in programs. The API key is sent
   to whatever address is set, and `--approve allow` approves every gated call.
