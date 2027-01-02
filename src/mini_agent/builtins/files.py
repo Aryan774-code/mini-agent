@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import fnmatch
+import os
 import re
-from pathlib import Path, PurePosixPath, PureWindowsPath
+import unicodedata
+from collections.abc import Callable, Iterator
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from ..tools import Tool, ToolError, output_limit, tool
 
@@ -16,6 +20,10 @@ MAX_READ_CHARS = 3500
 _HEADER_ROOM = 130
 #: ``search_files`` stops after reading this many files, however many match the glob.
 MAX_FILES_SCANNED = 2000
+_CUT = "..."
+_WINDOWS = os.name == "nt"
+#: How Windows marks a junction, and a disk that is mounted in a folder.
+_MOUNT_POINT = 0xA0000003
 
 
 def is_hidden(relative: Path | PurePosixPath) -> bool:
@@ -125,7 +133,141 @@ def _fitted(matches: list[str], note: str, capped: str) -> str:
     return "\n".join([*shown, full(len(shown))])
 
 
+def _around(line: str, needle: str) -> str:
+    """``line`` without the space around it, or the part of it that shows ``needle``.
+
+    The part has at most ``MAX_LINE_CHARS`` characters, with dots where
+    something was cut off. ``needle`` is casefolded and found in ``line``.
+    """
+    text = line.strip()
+    if len(text) <= MAX_LINE_CHARS:
+        return text
+    found = line.casefold().index(needle)
+    start = _before_folding(line, found)
+    end = _before_folding(line, found + len(needle) - 1) + 1
+    indent = len(line) - len(line.lstrip())
+    start, end = max(0, start - indent), min(len(text), end - indent)
+
+    room = MAX_LINE_CHARS - len(_CUT)
+    if end <= room:
+        return text[:room] + _CUT
+    if start >= len(text) - room:
+        return _CUT + text[-room:]
+    room -= len(_CUT)
+    start -= max(0, (room - (end - start)) // 2)  # of a match that is too long, the beginning
+    return _CUT + text[start : start + room] + _CUT
+
+
+def _before_folding(line: str, position: int) -> int:
+    """Where the character at ``position`` of ``line.casefold()`` is in ``line``.
+
+    Folding makes some characters longer (the German sharp s becomes "ss"), none shorter.
+    """
+    low, high = 0, len(line) - 1
+    while low < high:
+        middle = (low + high) // 2
+        if len(line[: middle + 1].casefold()) > position:
+            high = middle
+        else:
+            low = middle + 1
+    return low
+
+
 _BAD_RECURSIVE = re.compile(r"[^/\\]\*\*|\*\*[^/\\]")
+
+
+def _is_folder(entry: os.DirEntry[str]) -> bool:
+    """True for a folder that is really here, not a symlink or a junction to one.
+
+    ``DirEntry.is_junction`` only exists since Python 3.12.
+    """
+    if not entry.is_dir(follow_symlinks=False):
+        return False
+    status = entry.stat(follow_symlinks=False)
+    return getattr(status, "st_reparse_tag", 0) != _MOUNT_POINT
+
+
+def _name_test(part: str) -> Callable[[os.DirEntry[str]], bool]:
+    """Whether the name of a folder entry matches one component of a glob."""
+    if _WINDOWS or any(char in part for char in "*?["):
+        regex = re.compile(fnmatch.translate(part), re.IGNORECASE if _WINDOWS else 0)
+        return lambda entry: regex.match(entry.name) is not None
+
+    def plain(name: str) -> str:
+        return unicodedata.normalize("NFC", name).casefold()
+
+    def same(entry: os.DirEntry[str]) -> bool:
+        if entry.name == part:
+            return True
+        if plain(entry.name) != plain(part):
+            return False
+        try:  # most Macs ignore case, and how an accent is stored: then it is the same file
+            return os.path.samefile(entry.path, os.path.join(os.path.dirname(entry.path), part))
+        except OSError:
+            return False
+
+    return same
+
+
+def _walk(root: Path, pattern: str, *, hidden: bool) -> Iterator[Path]:
+    """The files below ``root`` that match ``pattern`` at any depth, each of them once.
+
+    ``Path.rglob`` is not used: it goes through junctions, and for a pattern
+    such as ``*/*`` through symlinks as well, so a folder linked into itself is
+    read over and over. This enters no linked folder, and no hidden one unless
+    ``hidden`` is set. A folder that cannot be read is left out.
+    """
+    parts = PurePath(pattern).parts
+    tests = [None if part == "**" else _name_test(part) for part in ("**", *parts)]
+    if not parts:  # "." is everything, like "**"
+        tests = [None]
+    # Where the "**" at the end of the pattern begins, which takes files as well.
+    rest = max((index + 1 for index, test in enumerate(tests) if test is not None), default=0)
+
+    def opened(positions: set[int]) -> set[int]:
+        """``positions`` in the pattern, and those behind a ``**``, which may stand for nothing."""
+        result: set[int] = set()
+        for position in positions:
+            result.add(position)
+            while position < len(tests) and tests[position] is None:
+                position += 1
+                result.add(position)
+        return result
+
+    waiting = [(str(root), opened({0}))]
+    while waiting:
+        folder, positions = waiting.pop()
+        try:
+            with os.scandir(folder) as listing:
+                entries = sorted(listing, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        below = []
+        for entry in entries:
+            if not hidden and entry.name.startswith("."):
+                continue
+            reached: set[int] = set()
+            whole = False  # the pattern ends here
+            for position in positions:
+                if position == len(tests):
+                    continue
+                test = tests[position]
+                if test is None:
+                    reached.add(position)
+                    whole = whole or position >= rest
+                elif test(entry):
+                    reached.add(position + 1)
+                    whole = whole or position + 1 == len(tests)
+            if not reached:
+                continue
+            try:
+                if _is_folder(entry):
+                    below.append((entry.path, opened(reached)))
+                elif whole and entry.is_file():
+                    yield Path(entry.path)
+            except OSError:
+                continue
+        waiting.extend(reversed(below))
 
 
 def make_file_search(
@@ -147,29 +289,15 @@ def make_file_search(
 
     def candidates(pattern: str) -> tuple[list[Path], bool]:
         """Up to ``max_files`` files matching ``pattern``, and whether there were more."""
-        # pathlib rejects "a**b" with ValueError before Python 3.13 and accepts
-        # it from then on; refuse it everywhere so the tool behaves the same.
         if _BAD_RECURSIVE.search(pattern):
             raise ToolError("pattern: '**' must be a whole path component, as in '**/*.txt'")
+        if pattern.endswith(("/", os.sep)):  # only folders, and these are not searched
+            return [], False
         found: list[Path] = []
-        try:
-            for candidate in box.root.rglob(pattern):
-                if not box.include_hidden and is_hidden(candidate.relative_to(box.root)):
-                    continue
-                try:
-                    if not candidate.is_file():
-                        continue
-                except OSError:
-                    continue
-                if len(found) >= max_files:
-                    return sorted(found), True
-                found.append(candidate)
-        except (OSError, RecursionError) as exc:  # unreadable directory, symlink loop
-            raise ToolError("the sandbox could not be listed") from exc
-        except Exception as exc:
-            # Which patterns pathlib refuses, and with what exception, differs
-            # between Python versions; the model gets one message for all of them.
-            raise ToolError(f"pattern is not a usable glob: {pattern!r}") from exc
+        for candidate in _walk(box.root, pattern, hidden=box.include_hidden):
+            if len(found) >= max_files:
+                return sorted(found), True
+            found.append(candidate)
         return sorted(found), False
 
     @tool
@@ -212,7 +340,7 @@ def make_file_search(
                         note += f"a larger max_results (up to {MAX_RESULTS_LIMIT}) or "
                     note += "a narrower query." + (f" {capped}" if capped else "")
                     return _fitted(matches, f"({note})", capped)
-                matches.append(f"{relative}:{number}: {line.strip()[:MAX_LINE_CHARS]}")
+                matches.append(f"{relative}:{number}: {_around(line, needle)}")
 
         if not matches:
             return f"No matches for {query!r} in {searched} file(s).{' ' + capped if capped else ''}"
