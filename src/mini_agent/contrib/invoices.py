@@ -10,7 +10,14 @@ from typing import Any
 
 from ..builtins.files import Sandbox, is_hidden
 from ..tools import Tool, ToolError, tool
-from ._process import ProgramOutput, find_first_program, find_program, run_program, without_path
+from ._process import (
+    ProgramOutput,
+    find_first_program,
+    find_program,
+    run_program,
+    without_machine,
+    without_path,
+)
 
 #: The command the invoice-extractor project installs, then its project name as a fallback.
 DEFAULT_PROGRAMS = ("invoice-extract", "invoice-extractor")
@@ -185,8 +192,8 @@ def make_extract_invoice(
             result = run([*fixed, *LEGACY_ARGS, str(target)])
 
         def scrub(text: str) -> str:
-            """Keep the folder's location on this machine out of what the model sees."""
-            return without_folder(text, box.root)
+            """Keep the folder's location, and the program's, out of what the model sees."""
+            return without_machine(without_folder(text, box.root), [*command, *fixed])
 
         try:
             data = json.loads(result.stdout)
@@ -219,9 +226,9 @@ def make_extract_invoice(
         if status == "partial":
             # Something was extracted and something was not: both go to the model.
             answer["status"] = status
-        answer["invoice"] = invoices[0]
-        if status == "partial":
+            # The failures come first, because a long invoice is cut at its end.
             answer["failures"] = failures
+        answer["invoice"] = invoices[0]
         notes = [scrub(line.strip()) for line in result.stderr.splitlines() if line.strip()]
         if notes:
             answer["messages"] = notes[:20]
