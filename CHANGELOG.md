@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.7 - 2027-01-02
+
+### Security
+
+- **A program in the current folder could be run instead of the installed one.** On
+  Windows, `search_documents` and `extract_invoice` looked for `docuquery` and
+  `invoice-extract` in the current folder before `PATH`, as Windows itself does. Started in a
+  folder from somebody else, mini-agent would have run a `docuquery.exe` in it. On
+  every system the same happened with an empty entry or a `.` in `PATH`. Only the absolute
+  entries of `PATH` count now.
+
+### Fixed
+
+- **`search_files` went into linked folders.** A folder that a Windows junction linked to
+  one above it was read again and again: files were listed many times, the limit of 2,000
+  files was used up by copies, and with two such links a search did not end in any useful
+  time. Symlinks were followed for a pattern such as `*/*`. Linked folders are no longer
+  entered, and every file is read once.
+- **A match far along a long line was not shown.** A line was cut to its first 200
+  characters, whether the match was in them or not. Now the 200 characters around the match
+  are shown, with `...` where something was cut.
+- **A program given as a relative path could not be started on Linux and macOS**, because it is
+  started in another folder. The path is now made absolute first.
+
+### Changes you may notice
+
+- To run a program from the current directory, give its path: `--docuquery-program
+  ./docuquery`.
+- A folder that is only linked into the sandbox is not searched. `read_file` still opens a
+  file through such a link when the file is inside the sandbox.
+- When more files match than `search_files` reads, they are now chosen in the order of
+  their names, the files of a folder before those below it, and no longer in the
+  order of the disk.
+- A pattern gives the same result with every Python version. `**` alone also selects files,
+  which it did not before Python 3.13.
+
 ## 0.4.6 - 2027-01-02
 
 ### Fixed

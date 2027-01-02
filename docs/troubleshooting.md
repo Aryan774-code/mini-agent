@@ -87,7 +87,8 @@ asked, and calls that need approval (those named with `--require-approval`, and
 optional tools start programs from other projects, which are not installed with
 mini-agent. Install the project, or name the program with `--docuquery-program` or
 `--invoice-program`. On Windows a `.bat` or `.cmd` file is refused; give the real
-program, for example `'["python", "-m", "docuquery"]'`.
+program, for example `'["python", "-m", "docuquery"]'`. A program in the current directory
+is not found by its name alone; give its path, such as `./docuquery`.
 
 **A program reading `--json` output gets an object, not a list.** Since 0.4.0 `--json`
 prints one object; the list of events it used to print is under `trace`.
@@ -104,7 +105,8 @@ Dotfiles are refused unless you pass `--include-hidden`. Read
 paths relative to `--sandbox`. Absolute paths and `..` are refused on purpose.
 
 **`search_files` finds nothing in a file you can see.** Files that are not UTF-8 text,
-are larger than 1 MB, or are hidden are skipped without a message. The pattern is a
+are larger than 1 MB, or are hidden are skipped without a message, and so are folders that
+are only linked (symlinks, Windows junctions). The pattern is a
 glob applied at every depth, so `*.txt` also matches `notes/a.txt`.
 
 **`Finished: max_steps after N step(s)` and exit code 1.** The model wanted more calls

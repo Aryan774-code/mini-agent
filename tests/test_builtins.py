@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -180,6 +182,128 @@ def test_search_line_numbers_match_editors_and_ignore_a_bom(sandbox: Path) -> No
     assert search.invoke({"query": "gizmo"}) == "c.log:1: gizmo one\nc.log:3: gizmo two"
 
 
+@pytest.mark.parametrize(
+    ("line", "query", "shown"),
+    [
+        # Short enough: as it is.
+        ("  " + "x" * 190 + "needle    ", "needle", "x" * 190 + "needle"),
+        ("x" * 194 + "needle", "needle", "x" * 194 + "needle"),
+        # In the first 197 characters: the line from its start.
+        ("x" * 191 + "needle" + "y" * 50, "needle", "x" * 191 + "needle" + "..."),
+        # Near the end, and somewhere between.
+        ("x" * 300 + "NEEDLE" + "y" * 9, "needle", "..." + "x" * 182 + "NEEDLE" + "y" * 9),
+        ("x" * 300 + "needle" + "y" * 300, "needle", "..." + "x" * 94 + "needle" + "y" * 94 + "..."),
+        ("x" * 192 + "needle" + "y" * 50, "Needle", "..." + "x" * 141 + "needle" + "y" * 50),
+        # The space before a line is not shown, and does not count.
+        (" " * 500 + "needle" + "y" * 300, "needle", "needle" + "y" * 191 + "..."),
+        (" " * 500 + "a" + "y" * 300, "  a", "a" + "y" * 196 + "..."),
+        # A query that is longer than what is shown: its beginning.
+        ("x" * 50 + "ab" * 150 + "y" * 50, "ab" * 150, "..." + "ab" * 97 + "..."),
+        # Characters that are longer without upper and lower case.
+        ("\u00df" * 300 + "needle" + "\ufb03" * 300, "NEEDLE", "..." + "\u00df" * 94 + "needle" + "\ufb03" * 94 + "..."),
+        ("x" * 300 + "Stra\u00dfe" + "y" * 300, "STRASSE", "..." + "x" * 94 + "Stra\u00dfe" + "y" * 94 + "..."),
+    ],
+)
+def test_a_long_line_is_cut_around_the_match(sandbox: Path, line: str, query: str, shown: str) -> None:
+    (sandbox / "long.log").write_text(f"first\n{line}\n", encoding="utf-8")
+    search = make_file_search(sandbox)
+    assert len(shown) <= 200
+    assert search.invoke({"query": query, "pattern": "*.log"}) == f"long.log:2: {shown}"
+
+
+def _link(path: Path, target: Path) -> None:
+    """A symlink to ``target``, or on Windows a junction, which needs no special rights."""
+    if sys.platform == "win32" and target.is_dir():
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(path))
+        return
+    try:
+        os.symlink(target, path, target_is_directory=target.is_dir())
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available on this system")
+
+
+@pytest.fixture
+def linked(sandbox: Path) -> Iterator[Path]:
+    """The sandbox with a link that leads back to it and one that leads outside."""
+    links = [sandbox / "sub" / "again", sandbox / "out"]
+    (sandbox.parent / "elsewhere").mkdir()
+    (sandbox.parent / "elsewhere" / "c.txt").write_text("widget secret\n", encoding="utf-8")
+    for link, target in zip(links, (sandbox, sandbox.parent / "elsewhere"), strict=True):
+        _link(link, target)
+    yield sandbox
+    for link in links:  # so that nobody who tidies up goes through them
+        os.rmdir(link) if sys.platform == "win32" else link.unlink()
+
+
+@pytest.mark.parametrize("pattern", ["*", "**", "**/*", "*.*", "**/**/*", "./**/*"])
+@pytest.mark.parametrize("include_hidden", [False, True])
+def test_search_enters_no_linked_folder(linked: Path, pattern: str, include_hidden: bool) -> None:
+    search = make_file_search(linked, include_hidden=include_hidden, max_files=50)
+    assert search.invoke({"query": "widget", "pattern": pattern}) == (
+        "a.txt:2: Beta widget\nsub/b.md:1: another WIDGET here"
+    )
+    assert search.invoke({"query": "zebra", "pattern": pattern}) == "No matches for 'zebra' in 2 file(s)."
+
+
+@pytest.mark.parametrize("pattern", ["again/*", "sub/again/**", "out/*.txt", "**/again/*.txt"])
+def test_a_linked_folder_is_not_entered_by_its_name_either(linked: Path, pattern: str) -> None:
+    result = make_file_search(linked).invoke({"query": "widget", "pattern": pattern})
+    assert result == "No matches for 'widget' in 0 file(s)."
+
+
+def test_search_reads_a_linked_file_inside_the_sandbox(sandbox: Path) -> None:
+    _link(sandbox / "z.txt", sandbox / "a.txt")
+    result = make_file_search(sandbox).invoke({"query": "widget", "pattern": "*.txt"})
+    assert result == "a.txt:2: Beta widget\nz.txt:2: Beta widget"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("*", "a.txt b.txt n/a.txt n/deep/a.txt n/deep/c.md x[1].md"),
+        ("**", "a.txt b.txt n/a.txt n/deep/a.txt n/deep/c.md x[1].md"),
+        (".", "a.txt b.txt n/a.txt n/deep/a.txt n/deep/c.md x[1].md"),
+        ("a.txt", "a.txt n/a.txt n/deep/a.txt"),
+        ("./a.txt", "a.txt n/a.txt n/deep/a.txt"),
+        ("n/*.txt", "n/a.txt"),
+        ("n/**", "n/a.txt n/deep/a.txt n/deep/c.md"),
+        ("n/**/*.txt", "n/a.txt n/deep/a.txt"),
+        ("**/deep/*", "n/deep/a.txt n/deep/c.md"),
+        ("*/*", "n/a.txt n/deep/a.txt n/deep/c.md"),
+        ("?/*/c.*", "n/deep/c.md"),
+        ("[!a].txt", "b.txt"),
+        ("[bc].*", "b.txt n/deep/c.md"),
+        ("x[[]1].md", "x[1].md"),
+        ("x[1].md", ""),
+        ("n", ""),
+        ("n/", ""),
+        ("a.txt/**", ""),
+        ("nowhere/*.txt", ""),
+        (".hidden/*", ""),
+    ],
+)
+def test_what_a_pattern_selects(tmp_path: Path, pattern: str, expected: str) -> None:
+    for name in ("a.txt", "b.txt", "x[1].md", "n/a.txt", "n/deep/a.txt", "n/deep/c.md", ".hidden/a.txt"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("hit\n", encoding="utf-8")
+    result = make_file_search(tmp_path).invoke({"query": "hit", "pattern": pattern})
+    found = [line.split(":")[0] for line in result.splitlines() if not line.startswith("No matches")]
+    assert found == expected.split()
+
+
+def test_the_case_of_a_pattern_counts_where_it_does_for_file_names(tmp_path: Path) -> None:
+    (tmp_path / "Notes.TXT").write_text("hit\n", encoding="utf-8")
+    ignored = (tmp_path / "notes.txt").exists()  # Windows, and most Macs
+    search = make_file_search(tmp_path)
+    found = "Notes.TXT:1: hit" if ignored else "No matches for 'hit' in 0 file(s)."
+    assert search.invoke({"query": "hit", "pattern": "notes.txt"}) == found
+    if sys.platform == "win32":
+        assert search.invoke({"query": "hit", "pattern": "*.txt"}) == found
+    assert search.invoke({"query": "hit", "pattern": "*.TXT"}) == "Notes.TXT:1: hit"
+
+
 def test_search_requires_a_query_and_an_existing_sandbox(sandbox: Path, tmp_path: Path) -> None:
     with pytest.raises(ToolError):
         make_file_search(sandbox).invoke({"query": "  "})
@@ -316,7 +440,8 @@ def test_search_never_loses_the_notice_to_the_output_limit(
     *matches, note = content.split("\n")
     assert note.startswith(f"(Stopped after {len(matches)} matching lines") and "there are more" in note
     # Whole lines, from the first one on, and never fewer than would have fitted.
-    expected = [f"error {n} ".ljust(line_length, "x").strip()[:200] for n in range(len(matches))]
+    lines = [f"error {n} ".ljust(line_length, "x").strip() for n in range(len(matches))]
+    expected = [line if len(line) <= 200 else line[:197] + "..." for line in lines]
     assert matches == [f"a.log:{n}: {text}" for n, text in enumerate(expected, start=1)]
     if len(matches) < max_results:
         assert "because the result is full" in note and "max_results" not in note

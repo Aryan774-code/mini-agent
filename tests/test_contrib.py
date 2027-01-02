@@ -484,14 +484,86 @@ def test_the_programs_are_found_on_path_by_their_usual_names(
     assert json.loads(extract.invoke({"path": "acme-1041.txt"}))["invoice"]["invoice_number"] == "INV-1041"
 
 
+def _executable(path: Path) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+    path.chmod(0o755)
+    return str(path)
+
+
 def test_a_batch_file_is_refused_on_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # cmd.exe would read the arguments again, so a query could run commands.
     monkeypatch.setattr(process_module, "_WINDOWS", True)
-    monkeypatch.setattr(process_module.shutil, "which", lambda name: f"C:\\tools\\{name}.CMD")
-    with pytest.raises(ToolError, match="is a batch file"):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("PATHEXT", ".EXE" + os.pathsep + ".CMD")
+    batch = _executable(tmp_path / "docuquery.CMD")
+    for name in ("docuquery", "docuquery.CMD", batch, batch.removesuffix(".CMD")):
+        with pytest.raises(ToolError, match="is a batch file"):
+            find_program(name)
+    real = _executable(tmp_path / "docuquery.EXE")
+    assert find_program(["docuquery", "-v"]) == [real, "-v"]
+    assert find_program("docuquery.EXE") == [real]
+
+
+SUFFIX = ".EXE" if os.name == "nt" else ""
+
+
+@pytest.fixture
+def planted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The current folder, holding programs with the usual names that somebody else put there."""
+    # Set in some shells; it makes Windows leave out the current folder.
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    for name in ("docuquery", "invoice-extract", "tools/docuquery"):
+        _executable(tmp_path / "here" / f"{name}{SUFFIX}")
+    monkeypatch.chdir(tmp_path / "here")
+    return tmp_path / "here"
+
+
+@pytest.mark.parametrize("path", ["", ".", "{sep}", "{empty}", ".{sep}{empty}", "{empty}{sep}", "tools"])
+def test_a_program_in_the_current_folder_is_not_run(
+    planted: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    monkeypatch.setenv("PATH", path.format(empty=tmp_path / "empty", sep=os.pathsep))
+    for tool, arguments in (
+        (make_search_documents(DOCS), {"query": "q"}),
+        (make_extract_invoice(INVOICES, requires_approval=False), {"path": "acme-1041.txt"}),
+    ):
+        with pytest.raises(ToolError, match="was not found on PATH"):
+            tool.invoke(arguments)
+
+
+def test_a_program_on_path_is_found_past_entries_that_do_not_count(
+    planted: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    right = _executable(tmp_path / "bin" / f"docuquery{SUFFIX}")
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "tools", str(tmp_path / "bin"), str(planted)]))
+    assert find_program("docuquery") == [right]
+    # The current folder counts when PATH names it in full: somebody wanted that.
+    monkeypatch.setenv("PATH", str(planted))
+    assert find_program("docuquery") == [str(planted / f"docuquery{SUFFIX}")]
+
+
+def test_a_path_to_a_program_is_taken_from_the_current_folder(
+    planted: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "")
+    expected = [str(planted / "tools" / f"docuquery{SUFFIX}"), "-v"]
+    # Absolute, because the program is started in another folder.
+    for name in ("tools/docuquery", "./tools/docuquery", "../here/tools/docuquery", expected[0]):
+        assert find_program([name, "-v"]) == expected
+    with pytest.raises(ToolError, match="'missing' was not found"):
+        find_program("./tools/missing")
+    with pytest.raises(ToolError, match="was not found"):
+        find_program("docu\0query")
+
+
+@posix_only
+def test_a_file_that_may_not_be_run_is_no_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    Path(_executable(tmp_path / "docuquery")).chmod(0o644)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(ToolError, match="was not found on PATH"):
         find_program("docuquery")
-    monkeypatch.setattr(process_module.shutil, "which", lambda name: f"C:\\tools\\{name}.exe")
-    assert find_program(["docuquery", "-v"]) == ["C:\\tools\\docuquery.exe", "-v"]
 
 
 def test_a_program_that_runs_too_long_is_stopped(tmp_path: Path) -> None:

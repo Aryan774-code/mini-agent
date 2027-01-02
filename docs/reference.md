@@ -36,7 +36,7 @@
 | `--notes FILE` | in memory | Keep notes in a JSON file, so they survive between runs. |
 | `--docuquery-dir DIR` | off | Add the [`search_documents`](#optional-tools) tool, which runs `docuquery search --json` in `DIR`. |
 | `--docuquery-index PATH` | docuquery's default, inside `DIR` | The index file `search_documents` searches, passed to the program as its index option (`docuquery search --index PATH`). A relative path is taken from the current directory. Needs `--docuquery-dir`. |
-| `--docuquery-program PROGRAM` | `docuquery` | The program `search_documents` runs: a name on `PATH`, a path, or a JSON list that also gives the first arguments. Needs `--docuquery-dir`. |
+| `--docuquery-program PROGRAM` | `docuquery` | The program `search_documents` runs: a name on `PATH`, a path, or a JSON list that also gives the first arguments. A bare name is never taken from the current directory; write `./NAME` for that. Needs `--docuquery-dir`. |
 | `--invoice-dir DIR` | off | Add the [`extract_invoice`](#optional-tools) tool, which runs invoice-extractor on a file inside `DIR`. Every call needs approval. |
 | `--invoice-program PROGRAM` | `invoice-extract` | The program `extract_invoice` runs, given like `--docuquery-program`. Needs `--invoice-dir`. |
 
@@ -79,7 +79,7 @@ Limits built into the tools:
 | `read_file` page | 3,500 characters, or less with a smaller `max_output_chars`; the header says where to continue |
 | File size the file tools will read | 1,000,000 bytes, UTF-8 text only |
 | Files `search_files` reads per call | 2,000 |
-| `search_files` results | `max_results`, 1 to 100 (default 20), or as many whole lines as fit into the tool output, then a notice if there are more; each line cut to 200 characters |
+| `search_files` results | `max_results`, 1 to 100 (default 20), or as many whole lines as fit into the tool output, then a notice if there are more; of a longer line, 200 characters around the match |
 | Calculator expression | 200 characters; exponents up to 1,000; results up to 20,000 bits |
 | A note | 2,000 characters |
 
@@ -148,7 +148,7 @@ warning is printed at the end.
 |---|---|---|
 | `calculator` | `expression` | The value of an arithmetic expression: `+ - * / // % **`, parentheses, `pi`, `e`, `tau`, and `abs round min max sqrt floor ceil log log10 exp sin cos tan` |
 | `current_time` | none | The time in UTC with the weekday |
-| `search_files` | `query`, `pattern="*"`, `max_results=20` | Lines containing `query` (case-insensitive) as `path:line: text`, with a last line in brackets if there are more than `max_results`, or more than fit into the tool output |
+| `search_files` | `query`, `pattern="*"`, `max_results=20` | Lines containing `query` (case-insensitive) as `path:line: text`, with a last line in brackets if there are more than `max_results`, or more than fit into the tool output. Of a line longer than 200 characters, the part around the match is shown, with `...` where it was cut |
 | `read_file` | `path`, `start_line=1`, `end_line=None` | The lines under a header such as `orders.txt: lines 1-5 of 5` |
 | `add_note` | `text` | `Saved note N.` |
 | `list_notes` | none | Every note with its number |
@@ -157,6 +157,12 @@ warning is printed at the end.
 `read_file(path, start_line=1, end_line=None)` returns the text below a header such as
 `orders.txt: lines 1-5 of 5`. Longer files come back in pages of up to 3,500 characters,
 and the header then says which `start_line` to continue from.
+
+The `pattern` of `search_files` is a glob that is applied at every depth: `*.txt` also
+finds `notes/a.txt`, and `notes/*.txt` also finds `old/notes/a.txt`. `**` stands for any
+number of folders. Upper and lower case differ, except on Windows. Linked folders (symlinks
+and Windows junctions) are not entered, so every file is read once; a link to a file is
+followed when the file is inside the sandbox.
 
 ## Optional tools
 
@@ -379,6 +385,7 @@ that point the real `anthropic` SDK at a stub server on `127.0.0.1`.
 - **File access is confined to one directory.** `search_files` and `read_file` share one
   check: paths and patterns containing `..` or an absolute path are rejected, and every
   path is resolved, following symlinks, and must still be inside the sandbox.
+  `search_files` does not enter linked folders at all.
 - **Hidden files are off limits by default.** Dotfiles and everything inside a
   dot-directory (`.env`, `.git/config`, `.ssh/`) are skipped by `search_files` and
   refused by `read_file`, also when reached through a symlink with an ordinary name.

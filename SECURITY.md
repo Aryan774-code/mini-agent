@@ -18,10 +18,13 @@ These are tested behaviours, not promises of a hardened product.
 
 - **Reading outside the sandbox.** `search_files` and `read_file` refuse absolute paths
   and `..`, resolve every path including symlinks, and refuse anything that ends up
-  outside the `--sandbox` directory.
+  outside the `--sandbox` directory. `search_files` does not enter linked folders.
 - **Reading dotfiles.** `.env`, `.git/`, `.ssh/` and every other name starting with a
   dot are refused, also through a symlink with an ordinary name, unless
   `--include-hidden` is given.
+- **Running a planted program.** The programs behind `search_documents` and
+  `extract_invoice` are looked up in the absolute entries of `PATH` only, not in the
+  current directory, which may hold files of somebody else.
 - **Code in calculator input.** The calculator does not use `eval`. It accepts only
   numbers, arithmetic operators and a fixed list of functions, with limits on size.
 - **Unapproved calls to gated tools.** A tool marked as needing approval runs only after
