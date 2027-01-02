@@ -35,7 +35,9 @@ These are tested behaviours, not promises of a hardened product.
 - **Bad arguments.** Arguments from the model are checked against the tool's schema
   before the tool runs.
 - **Leaking paths to the model.** File and notes errors sent to the model do not contain
-  absolute paths.
+  absolute paths. In the errors of the programs behind `search_documents` and
+  `extract_invoice`, the places mini-agent knows are replaced: the index, the invoice
+  folder, the program itself and your home folder. Another path they print is shown.
 
 ## What it does not protect against
 
