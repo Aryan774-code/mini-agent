@@ -308,7 +308,10 @@ What both tools do:
 
 - **Find the program on `PATH`** each time they are called. If it is missing, the model
   gets a tool error saying so; the run goes on. `extract_invoice` looks for
-  `invoice-extract`, then `invoice-extractor`.
+  `invoice-extract`, then `invoice-extractor`. Only the absolute entries of `PATH` count:
+  the current directory is not searched, on Windows either, and neither is an entry that
+  is empty or `.`. A program given as a path (`./tools/docuquery`) is taken from the
+  current directory.
 - **Pass an argument list, never a shell command.** The query is one argument, after
   `--`, so quotes, `$(...)`, `;` or a leading dash in it mean nothing. On Windows a
   program that is a `.bat` or `.cmd` file is refused, because `cmd.exe` would read the
